@@ -132,6 +132,9 @@ type rig struct {
 func newRig(t *testing.T, requireGrant bool) *rig {
 	t.Helper()
 	r := &rig{s: New(store.NewMemory(), grant.NewMemory(), requireGrant)}
+	// A fixed today, well before the fixtures' October week, so a default
+	// window is the same week whenever the tests run.
+	r.s.now = func() time.Time { return time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC) }
 	r.s.resolver = &discover.Resolver{} // offline: guesses only
 	r.s.who = &provider.Resolver{LookupMX: fakeMX}
 	r.s.open = func(ctx context.Context, cfg caldavdrv.Config) (cal.Driver, error) {

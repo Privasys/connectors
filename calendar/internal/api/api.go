@@ -95,6 +95,10 @@ type Server struct {
 	userinfo          string
 	microsoftTokenURL string
 	http              *http.Client
+	// now is the clock the default windows start from; a test pins it, so
+	// "the coming week" does not drift into its fixtures as the calendar
+	// does (it did on 2026-09-28).
+	now func() time.Time
 
 	cfgMu sync.Mutex
 	cfg   config.Config
@@ -121,6 +125,7 @@ type graphDriver interface {
 // exactly the wrong default.
 func New(s store.Store, g grant.Store, requireGrant bool) *Server {
 	srv := &Server{
+		now:               time.Now,
 		conns:             map[string]*conn{},
 		who:               provider.Default(),
 		resolver:          discover.Default,
@@ -497,7 +502,7 @@ func (s *Server) listEvents(ctx context.Context, _ string, drv cal.Driver, body 
 	if err := web.Decode(body, &req); err != nil {
 		return nil, err
 	}
-	from, to, err := window(req.From, req.To, 7*24*time.Hour, time.Now())
+	from, to, err := window(req.From, req.To, 7*24*time.Hour, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -542,7 +547,7 @@ func (s *Server) search(ctx context.Context, _ string, drv cal.Driver, body json
 	if len(words) == 0 {
 		return nil, errors.New("query is required")
 	}
-	from, to, err := window(req.From, req.To, 31*24*time.Hour, time.Now())
+	from, to, err := window(req.From, req.To, 31*24*time.Hour, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +590,7 @@ func (s *Server) freeBusy(ctx context.Context, _ string, drv cal.Driver, body js
 	if err := web.Decode(body, &req); err != nil {
 		return nil, err
 	}
-	from, to, err := window(req.From, req.To, 7*24*time.Hour, time.Now())
+	from, to, err := window(req.From, req.To, 7*24*time.Hour, s.now())
 	if err != nil {
 		return nil, err
 	}
