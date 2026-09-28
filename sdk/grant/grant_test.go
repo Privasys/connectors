@@ -204,3 +204,32 @@ func TestListHidesExpired(t *testing.T) {
 		t.Fatalf("expired grants should not be listed as access: %+v", list)
 	}
 }
+
+// A revoke is remembered per app until the holder approves that app again,
+// and only for that app.
+func TestRevokedIsRememberedPerAppUntilApprovedAgain(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemory()
+	mint := func(app string) Grant {
+		g, err := m.Mint(ctx, "user-1", Grant{Subject: app, Permissions: []Permission{Read}, ExpiresAt: time.Now().Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	a := mint("app-a")
+	mint("app-b")
+	if m.Revoked(ctx, "user-1", "app-a") {
+		t.Fatal("nothing was revoked yet")
+	}
+	if err := m.Revoke(ctx, "user-1", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Revoked(ctx, "user-1", "app-a") || m.Revoked(ctx, "user-1", "app-b") || m.Revoked(ctx, "user-2", "app-a") {
+		t.Fatal("a revoke is this holder's, for this app only")
+	}
+	mint("app-a")
+	if m.Revoked(ctx, "user-1", "app-a") {
+		t.Fatal("approving again ends the revoke")
+	}
+}

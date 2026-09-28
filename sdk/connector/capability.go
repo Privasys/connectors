@@ -48,11 +48,21 @@ func (s *Service[T]) Authorise(r *http.Request, sub string, need grant.Permissio
 			return errors.New("the user's approval for this assistant to use their " + s.o.Resource + " has expired. " +
 				"Ask them whether to renew it; if they agree, call request_access for their " + s.o.Kind + " resource again, " +
 				"and they approve it on their device")
+		case errors.Is(err, grant.ErrNoGrant) && s.Grants().Revoked(r.Context(), sub, app):
+			return ErrRevoked
 		case errors.Is(err, grant.ErrNoGrant):
-			return errors.New("the user has not approved this assistant's access to their " + s.o.Resource + ". " +
-				"Ask them whether they want to connect it; if they agree, call request_access for their " + s.o.Kind +
-				" resource, and they approve it on their device. Never ask for a password yourself: their device asks for " +
-				"the " + s.o.Resource + " details on the approval screen if it needs them")
+			// "Nothing has been sent" is the load-bearing sentence. Told
+			// only to ask first, a model announced an approval as if it were
+			// already on the user's phone, and when the user said nothing
+			// had arrived it invented steps instead of calling
+			// request_access (dev, 2026-09-27). If the user asked for the
+			// resource by name, that request already is their agreement.
+			return errors.New("the user has not approved this assistant's access to their " + s.o.Resource + ", " +
+				"and NOTHING has been sent to their device yet: only request_access sends the approval request. " +
+				"If the user asked you to use their " + s.o.Resource + ", that is their agreement: call request_access for their " +
+				s.o.Kind + " resource now, then tell them to approve it on their device. Otherwise ask whether they want to connect it " +
+				"first. Never tell them to approve anything before request_access has been called. Never ask for a password " +
+				"yourself: their device asks for the " + s.o.Resource + " details on the approval screen if it needs them")
 		}
 		return err
 	}
@@ -61,6 +71,23 @@ func (s *Service[T]) Authorise(r *http.Request, sub string, need grant.Permissio
 			" for this app, which does not cover this")
 	}
 	return nil
+}
+
+// ErrRevoked is the holder having withdrawn this app's access.
+var ErrRevoked = errors.New("the holder revoked this app's access")
+
+// RevokedRefusal answers a call after the holder revoked this app's access.
+// Deliberately NOT needs_holder: the holder has already answered, and an
+// agent or a routine that asked their device again would be asking the
+// question they just said no to. On dev, a routine did exactly that the
+// moment the holder disconnected their mailbox (2026-09-28). The flag
+// "revoked" lets a harness stop without parsing the sentence.
+func (s *Service[T]) RevokedRefusal(w http.ResponseWriter) {
+	web.WriteJSON(w, http.StatusForbidden, map[string]any{
+		"error": "the user revoked this assistant's access to their " + s.o.Resource + ". Do not call request_access for it " +
+			"and do not ask them to reconnect it unless they ask you to; if a task needs it, tell them it is disconnected",
+		"revoked": true,
+	})
 }
 
 // CredentialNeeded is the one refusal every tool call and the change feed

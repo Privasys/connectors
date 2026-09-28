@@ -182,16 +182,20 @@ func (s *Server) Close() error { return s.svc.Close() }
 
 func (s *Server) reapIdle() {
 	for range time.Tick(time.Minute) {
+		var gone []*conn
 		s.mu.Lock()
 		for _, pool := range []map[string]*conn{s.conns, s.feeds} {
 			for sub, c := range pool {
 				if time.Since(c.used) > idleTTL {
-					_ = c.drv.Close()
+					gone = append(gone, c)
 					delete(pool, sub)
 				}
 			}
 		}
 		s.mu.Unlock()
+		for _, c := range gone {
+			_ = c.drv.Close()
+		}
 	}
 }
 
@@ -199,25 +203,36 @@ func (s *Server) reapIdle() {
 // tools' and the feed's. Called when the credential they were opened with
 // is replaced or forgotten.
 func (s *Server) dropConn(sub string) {
+	// Forgotten under the lock, closed outside it: a close can take seconds
+	// (a LOGOUT to the provider), and every other holder's calls wait on
+	// this lock.
+	var gone []*conn
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, pool := range []map[string]*conn{s.conns, s.feeds} {
 		if c, ok := pool[sub]; ok {
-			_ = c.drv.Close()
+			gone = append(gone, c)
 			delete(pool, sub)
 		}
+	}
+	s.mu.Unlock()
+	for _, c := range gone {
+		_ = c.drv.Close()
 	}
 }
 
 // closeAll drops every mailbox connection this process holds.
 func (s *Server) closeAll() {
+	var gone []*conn
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, pool := range []map[string]*conn{s.conns, s.feeds} {
 		for sub, c := range pool {
-			_ = c.drv.Close()
+			gone = append(gone, c)
 			delete(pool, sub)
 		}
+	}
+	s.mu.Unlock()
+	for _, c := range gone {
+		_ = c.drv.Close()
 	}
 }
 

@@ -130,9 +130,10 @@ func TestLastRevokeForgetsTheCredentialAndClosesTheConnections(t *testing.T) {
 	if len(caps) != 0 {
 		t.Fatalf("still listed after revoke: %v", caps)
 	}
-	// And the next tool call is the refusal that sends the agent to the
-	// holder's device, not a stale read.
-	credentialNeededBody(t, callAs(t, s, "/tools/list_messages", "user-1", testApp, `{}`))
+	// And the next tool call says the holder revoked: not a stale read, and
+	// not the refusal that would send the agent (or a routine) straight back
+	// to the holder's device to ask what they just refused.
+	revokedBody(t, callAs(t, s, "/tools/list_messages", "user-1", testApp, `{}`))
 }
 
 // The older revoke route keeps the same consequence.

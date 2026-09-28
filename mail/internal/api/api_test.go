@@ -93,6 +93,20 @@ func newServer(t *testing.T, requireGrant bool) (*Server, *fakeDriver) {
 // credentialNeededBody checks the one refusal every tool gives when the
 // holder's credential is not in memory: 403, the two flags, and a sentence
 // that sends the agent to request_access WITH ask_again and nowhere else.
+// revokedBody is the refusal after the holder revoked this app: "revoked",
+// and NOT needs_holder, so nothing asks their device the question they just
+// answered.
+func revokedBody(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+	var got struct {
+		Revoked     bool `json:"revoked"`
+		NeedsHolder bool `json:"needs_holder"`
+	}
+	if w.Code != http.StatusForbidden || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.Revoked || got.NeedsHolder {
+		t.Fatalf("after a revoke: want 403 revoked without needs_holder, got %d: %s", w.Code, w.Body)
+	}
+}
+
 func credentialNeededBody(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
 	if w.Code != http.StatusForbidden {

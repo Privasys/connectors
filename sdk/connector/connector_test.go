@@ -173,6 +173,20 @@ func (r *rig) mint(t *testing.T, sub string, perms []string) string {
 // credentialNeededBody checks the one refusal every tool gives when the
 // holder's credential is not in memory: 403, the two flags, and a sentence
 // that sends the agent to request_access WITH ask_again and nowhere else.
+// revokedBody is the refusal after the holder revoked this app: "revoked",
+// and NOT needs_holder, so nothing asks their device the question they just
+// answered.
+func revokedBody(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+	var got struct {
+		Revoked     bool `json:"revoked"`
+		NeedsHolder bool `json:"needs_holder"`
+	}
+	if w.Code != http.StatusForbidden || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.Revoked || got.NeedsHolder {
+		t.Fatalf("after a revoke: want 403 revoked without needs_holder, got %d: %s", w.Code, w.Body)
+	}
+}
+
 func credentialNeededBody(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
 	if w.Code != http.StatusForbidden {
@@ -240,7 +254,8 @@ func TestUnvouchedAndUnapprovedAppsAreRefused(t *testing.T) {
 		t.Fatalf("want 403 with no capability and the fix, got %d: %s", w.Code, w.Body)
 	}
 	msg := w.Body.String()
-	if !strings.Contains(msg, "request_access for their "+testKind) || !strings.Contains(msg, "Never ask for a password yourself") {
+	if !strings.Contains(msg, "request_access for their "+testKind) || !strings.Contains(msg, "Never ask for a password yourself") ||
+		!strings.Contains(msg, "NOTHING has been sent to their device yet") {
 		t.Fatalf("the refusal tells the agent what fixes it and keeps the password out of the chat: %s", msg)
 	}
 	for _, never := range []string{"http://", "https://", "Drive"} {
@@ -602,7 +617,7 @@ func TestRevokeIsTheRealThing(t *testing.T) {
 	if _, caps := listCaps(t, r, "user-1"); len(caps) != 0 {
 		t.Fatalf("still listed after revoke: %v", caps)
 	}
-	credentialNeededBody(t, r.do(http.MethodPost, "/tools/read_thing", asUser("user-1", testApp), `{}`))
+	revokedBody(t, r.do(http.MethodPost, "/tools/read_thing", asUser("user-1", testApp), `{}`))
 }
 
 func TestCapabilityEndpointsNeedAHolder(t *testing.T) {

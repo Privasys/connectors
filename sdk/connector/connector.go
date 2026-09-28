@@ -354,6 +354,13 @@ func (s *Service[T]) Tool(m *http.ServeMux, path string, need grant.Permission, 
 		}
 		if _, err := s.Credentials().Get(r.Context(), sub); err != nil {
 			if errors.Is(err, credential.ErrNone) {
+				// A revoke drops the credential too, so "not in memory" is
+				// ambiguous: a restart, or the holder saying no. The grant
+				// store knows which, and the two answers are opposites.
+				if s.Grants().Revoked(r.Context(), sub, caller.App(r)) {
+					s.RevokedRefusal(w)
+					return
+				}
 				s.CredentialNeeded(w)
 				return
 			}
@@ -361,6 +368,10 @@ func (s *Service[T]) Tool(m *http.ServeMux, path string, need grant.Permission, 
 			return
 		}
 		if err := s.Authorise(r, sub, need); err != nil {
+			if errors.Is(err, ErrRevoked) {
+				s.RevokedRefusal(w)
+				return
+			}
 			web.WriteErr(w, http.StatusForbidden, err.Error())
 			return
 		}

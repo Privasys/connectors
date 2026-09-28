@@ -226,6 +226,11 @@ type Store interface {
 	// deliberately the same answer as "never existed", because whether an id
 	// exists is not something to confirm to a caller who does not hold it.
 	Revoke(ctx context.Context, userSub, id string) error
+	// Revoked says the holder revoked this app's access and has not approved
+	// it again since. It is what lets a refusal say "revoked" instead of
+	// "ask the holder's device", which is the difference between an agent
+	// that stops and one that asks again the moment the holder said no.
+	Revoked(ctx context.Context, userSub, subject string) bool
 	// Close forgets every grant of every holder; the store stays usable.
 	Close() error
 }
@@ -238,13 +243,14 @@ var ErrGone = errors.New("the capability was already revoked")
 // price the design accepts (2026-09-17): the holder is asked once more on
 // their phone and the credential comes back with the capability.
 type Memory struct {
-	mu   sync.Mutex
-	by   map[string][]Grant         // userSub -> grants
-	gone map[string]map[string]bool // userSub -> ids this holder revoked
+	mu      sync.Mutex
+	by      map[string][]Grant         // userSub -> grants
+	gone    map[string]map[string]bool // userSub -> ids this holder revoked
+	revoked map[string]map[string]bool // userSub -> apps whose access the holder revoked, until approved again
 }
 
 func NewMemory() *Memory {
-	return &Memory{by: map[string][]Grant{}, gone: map[string]map[string]bool{}}
+	return &Memory{by: map[string][]Grant{}, gone: map[string]map[string]bool{}, revoked: map[string]map[string]bool{}}
 }
 
 func (m *Memory) Mint(_ context.Context, userSub string, g Grant) (Grant, error) {
@@ -267,6 +273,7 @@ func (m *Memory) Mint(_ context.Context, userSub string, g Grant) (Grant, error)
 		}
 	}
 	m.by[userSub] = append(kept, g)
+	delete(m.revoked[userSub], g.Subject)
 	return g, nil
 }
 
@@ -307,6 +314,10 @@ func (m *Memory) Revoke(_ context.Context, userSub, id string) error {
 	for _, g := range m.by[userSub] {
 		if g.ID == id {
 			found = true
+			if m.revoked[userSub] == nil {
+				m.revoked[userSub] = map[string]bool{}
+			}
+			m.revoked[userSub][g.Subject] = true
 			continue
 		}
 		kept = append(kept, g)
@@ -339,6 +350,12 @@ func (m *Memory) remember(userSub, id string) {
 	m.gone[userSub][id] = true
 }
 
+func (m *Memory) Revoked(_ context.Context, userSub, subject string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.revoked[userSub][subject]
+}
+
 // goneKept bounds the revoked ids remembered per holder.
 const goneKept = 64
 
@@ -349,6 +366,7 @@ func (m *Memory) Close() error {
 	defer m.mu.Unlock()
 	m.by = map[string][]Grant{}
 	m.gone = map[string]map[string]bool{}
+	m.revoked = map[string]map[string]bool{}
 	return nil
 }
 

@@ -114,6 +114,15 @@ type Driver struct {
 	sel     string // currently selected mailbox
 	redials int
 
+	// The change feed holds mu for its whole IDLE wait, up to a minute.
+	// Close must not queue behind that: a holder's revoke closes this
+	// connection, and it waited two minutes behind a feed that re-armed
+	// straight away (dev, 2026-09-28). stop is how Close ends a wait in
+	// progress; it has its own lock because mu is exactly what is held.
+	stopMu sync.Mutex
+	stop   chan struct{}
+	closed bool
+
 	folders struct {
 		once   sync.Once
 		inbox  string
@@ -177,15 +186,49 @@ func (d *Driver) reconnect() error {
 }
 
 func (d *Driver) Close() error {
+	// End a feed's wait first, then take the lock it was holding.
+	d.stopMu.Lock()
+	d.closed = true
+	if d.stop != nil {
+		close(d.stop)
+		d.stop = nil
+	}
+	d.stopMu.Unlock()
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.cl == nil {
 		return nil
 	}
-	_ = d.cl.Logout().Wait()
+	// A polite LOGOUT, but never an unbounded one: closing the socket below
+	// ends the wait whatever the server does.
+	done := make(chan struct{})
+	go func() { _ = d.cl.Logout().Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
 	err := d.cl.Close()
 	d.cl = nil
 	return err
+}
+
+// idleStop hands the feed a channel Close will close, or nil when the
+// driver is already closing (the feed then does not wait at all).
+func (d *Driver) idleStop() chan struct{} {
+	d.stopMu.Lock()
+	defer d.stopMu.Unlock()
+	if d.closed {
+		return nil
+	}
+	d.stop = make(chan struct{})
+	return d.stop
+}
+
+func (d *Driver) idleDone() {
+	d.stopMu.Lock()
+	defer d.stopMu.Unlock()
+	d.stop = nil
 }
 
 // ---------------------------------------------------------------- folders
@@ -1024,9 +1067,11 @@ func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) 
 		changes, next := d.arrivalsFrom(from, sd)
 		return changes, uidCursor(sd.UIDValidity, next), nil
 	}
-	if wait <= 0 {
+	stop := d.idleStop()
+	if wait <= 0 || stop == nil {
 		return nil, uidCursor(sd.UIDValidity, from), nil
 	}
+	defer d.idleDone()
 
 	arrived := make(chan uint32, 1)
 	d.cl.Close() // detach the current handler-less client
@@ -1047,6 +1092,11 @@ func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) 
 		woke = true
 	case <-time.After(wait):
 	case <-ctx.Done():
+	case <-stop:
+		// Close is waiting for this lock: end IDLE and hand it over.
+		_ = idle.Close()
+		_ = idle.Wait()
+		return nil, uidCursor(sd.UIDValidity, from), nil
 	}
 	_ = idle.Close()
 	_ = idle.Wait()
