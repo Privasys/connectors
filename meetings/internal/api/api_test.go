@@ -187,7 +187,7 @@ func mintBody(setup map[string]any) string {
 // does once it has the tokens.
 func (r *rig) connect(t *testing.T, sub, provider string) {
 	t.Helper()
-	if err := r.s.credStore().Put(context.Background(), sub, store.Account{
+	if err := r.s.credStore().Put(context.Background(), sub, "me@example.org", store.Account{
 		Provider: provider, User: "me@example.org", LinkedAt: now, RefreshToken: "rt-1", AccessToken: "at-1", Expiry: time.Now().Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)
@@ -398,7 +398,7 @@ func TestAccountAndNoCredential(t *testing.T) {
 
 func TestTokenRefusedIsSaidPlainly(t *testing.T) {
 	r := newRig(t)
-	_ = r.s.credStore().Put(context.Background(), "u1", store.Account{Provider: meet.ProviderZoom, User: "me@example.org", RefreshToken: "rt", AccessToken: "bad", Expiry: time.Now().Add(time.Hour)})
+	_ = r.s.credStore().Put(context.Background(), "u1", "me@example.org", store.Account{Provider: meet.ProviderZoom, User: "me@example.org", RefreshToken: "rt", AccessToken: "bad", Expiry: time.Now().Add(time.Hour)})
 	r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(nil))
 	w := r.call(t, "u1", "list_meetings", `{}`)
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "ask_again") {
@@ -528,7 +528,7 @@ func TestSetupAsksTheAddressThenBranchesOnWhoHostsIt(t *testing.T) {
 func TestMintForAConnectedAccountKeepsTheCurrentToken(t *testing.T) {
 	r := newRig(t)
 	r.s.flows.Flow(meet.ProviderTeams).SetClient("cid", "csecret")
-	_ = r.s.credStore().Put(context.Background(), "u1", store.Account{Provider: meet.ProviderTeams, User: "me@tenant.example", RefreshToken: "rt-current", AccessToken: "at", Expiry: time.Now().Add(time.Hour)})
+	_ = r.s.credStore().Put(context.Background(), "u1", "me@tenant.example", store.Account{Provider: meet.ProviderTeams, User: "me@tenant.example", RefreshToken: "rt-current", AccessToken: "at", Expiry: time.Now().Add(time.Hour)})
 	w := r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(map[string]any{"user": "me@tenant.example", "provider": "Microsoft Teams", "kept": map[string]any{"refresh_token": "rt-stale", "provider": "teams"}}))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-current"`) {
 		t.Errorf("mint: %d %s", w.Code, w.Body)

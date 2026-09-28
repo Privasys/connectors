@@ -230,7 +230,7 @@ func TestMicrosoftSignInMintAndKeptToken(t *testing.T) {
 	if strings.Contains(w.Body.String(), "at-1") {
 		t.Fatal("the access token was handed out")
 	}
-	acct, err := r.s.credStore().Get(context.Background(), "m")
+	acct, err := r.s.credStore().Get(context.Background(), "m", "")
 	if err != nil || acct.Provider != cloud.ProviderMicrosoft || acct.RefreshToken != "rt-1" || acct.AccessToken != "microsoft-at-1" || acct.DriveID != "d1" {
 		t.Fatalf("kept: %+v %v", acct, err)
 	}
@@ -244,15 +244,15 @@ func TestMicrosoftSignInMintAndKeptToken(t *testing.T) {
 		t.Fatalf("serves: %d %s", w.Code, w.Body)
 	}
 	acct.Expiry = time.Now().Add(-time.Minute)
-	_ = r.s.credStore().Put(context.Background(), "m", acct)
-	r.s.dropConn("m")
+	_ = r.s.credStore().Put(context.Background(), "m", acct.User, acct)
+	r.s.dropConn("m", acct.User)
 	if w := r.call(t, "m", "list_drives", `{}`); w.Code != http.StatusOK {
 		t.Fatalf("after an expiry: %d %s", w.Code, w.Body)
 	}
 	if ms.refreshes != 1 || r.bearers[len(r.bearers)-1] != "microsoft-at-2" {
 		t.Fatalf("refreshed once with the scope: refreshes=%d bearers=%v", ms.refreshes, r.bearers)
 	}
-	if acct, _ := r.s.credStore().Get(context.Background(), "m"); acct.AccessToken != "microsoft-at-2" || acct.RefreshToken != "rt-2" {
+	if acct, _ := r.s.credStore().Get(context.Background(), "m", ""); acct.AccessToken != "microsoft-at-2" || acct.RefreshToken != "rt-2" {
 		t.Fatalf("the refreshed tokens go back into memory: %+v", acct)
 	}
 
@@ -286,12 +286,12 @@ func TestGoogleSignInAndRefresh(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-1"`) || !strings.Contains(w.Body.String(), `"provider":"google"`) {
 		t.Fatalf("mint: %d %s", w.Code, w.Body)
 	}
-	acct, _ := r.s.credStore().Get(context.Background(), "g")
+	acct, _ := r.s.credStore().Get(context.Background(), "g", "")
 	if acct.Provider != cloud.ProviderGoogle || acct.User != "me@workspace.example" {
 		t.Fatalf("kept: %+v", acct)
 	}
 	acct.Expiry = time.Now().Add(-time.Minute)
-	_ = r.s.credStore().Put(context.Background(), "g", acct)
+	_ = r.s.credStore().Put(context.Background(), "g", acct.User, acct)
 	if w := r.call(t, "g", "account", `{}`); w.Code != http.StatusOK || gg.refreshes != 1 {
 		t.Fatalf("refreshed through the sdk: %d %s refreshes=%d", w.Code, w.Body, gg.refreshes)
 	}
@@ -302,7 +302,7 @@ func TestGoogleSignInAndRefresh(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "other@workspace.example") {
 		t.Fatalf("another account: %d %s", w.Code, w.Body)
 	}
-	if _, err := r.s.credStore().Get(context.Background(), "g2"); err == nil {
+	if _, err := r.s.credStore().Get(context.Background(), "g2", ""); err == nil {
 		t.Fatal("nothing should have been kept")
 	}
 	w = r.do(http.MethodPost, "/v1/capabilities", asHolder("g2"), mintBody(map[string]any{"user": "me@workspace.example", "kept": map[string]any{"refresh_token": "rt-1", "provider": "google"}}))

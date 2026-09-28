@@ -213,7 +213,7 @@ func TestMintWithSetupConnectsFirst(t *testing.T) {
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "refused these details") {
 		t.Fatalf("an unreachable named server is the provider's refusal: %d %s", w.Code, w.Body)
 	}
-	if _, err := st.Get(context.Background(), "holder-1"); !errors.Is(err, store.ErrNoAccount) {
+	if _, err := st.Get(context.Background(), "holder-1", ""); !errors.Is(err, store.ErrNoAccount) {
 		t.Fatal("an unproven credential was kept")
 	}
 
@@ -259,7 +259,7 @@ func TestMintWithSetupKeepsTheCredentialAndMints(t *testing.T) {
 		t.Fatal("the password was echoed")
 	}
 
-	acct, err := s.credStore().Get(context.Background(), "holder-1")
+	acct, err := s.credStore().Get(context.Background(), "holder-1", "")
 	if err != nil {
 		t.Fatalf("the credential is not in memory after the mint: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestMintWithSetupKeepsTheCredentialAndMints(t *testing.T) {
 	// And the tools now serve this app for this holder: the mailbox opens
 	// (a fake, here) under the capability just minted.
 	s.mu.Lock()
-	s.conns["holder-1"] = &conn{drv: &fakeDriver{}, used: time.Now()}
+	s.conns[poolKey("holder-1", "me@example.org")] = &conn{drv: &fakeDriver{}, used: time.Now()}
 	s.mu.Unlock()
 	if w := callAs(t, s, "/tools/list_messages", "holder-1", testApp, `{}`); w.Code != http.StatusOK {
 		t.Fatalf("the minted capability should serve: %d %s", w.Code, w.Body)
@@ -304,11 +304,11 @@ func TestRestartForgetsAndAsksAgain(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("the re-supplied answers should mint again: %d %s", w.Code, w.Body)
 	}
-	if _, err := after.credStore().Get(context.Background(), "holder-1"); err != nil {
+	if _, err := after.credStore().Get(context.Background(), "holder-1", ""); err != nil {
 		t.Fatalf("the credential is not back in memory: %v", err)
 	}
-	if _, err := after.grantStore().Find(context.Background(), "holder-1", "app:"+testApp); err != nil {
-		t.Fatalf("the capability is not back: %v", err)
+	if len(after.grantStore().ForApp(context.Background(), "holder-1", "app:"+testApp)) == 0 {
+		t.Fatal("the capability is not back")
 	}
 }
 

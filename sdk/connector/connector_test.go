@@ -52,20 +52,26 @@ func (s *setup) Question(*http.Request, map[string]any) map[string]any {
 	}, "password")
 }
 
-func (s *setup) Connect(r *http.Request, sub string, answers map[string]any) (map[string]any, error) {
+func (s *setup) Connect(r *http.Request, sub string, answers map[string]any) (string, map[string]any, error) {
 	ctx := r.Context()
 	user, _ := answers["user"].(string)
 	pw, _ := answers["password"].(string)
+	// An address already connected, answered alone, is that account.
+	if user != "" && pw == "" {
+		if _, err := s.creds.Get(ctx, sub, user); err == nil {
+			return credential.Account(user), nil, nil
+		}
+	}
 	if user == "" || pw == "" {
-		return nil, &ElicitError{Elicit: s.Question(r, answers)}
+		return "", nil, &ElicitError{Elicit: s.Question(r, answers)}
 	}
 	if pw != "pw" {
-		return nil, Errorf(http.StatusBadGateway, "the box refused these details")
+		return "", nil, Errorf(http.StatusBadGateway, "the box refused these details")
 	}
-	if err := s.creds.Put(ctx, sub, account{User: user, Secret: pw}); err != nil {
-		return nil, err
+	if err := s.creds.Put(ctx, sub, user, account{User: user, Secret: pw}); err != nil {
+		return "", nil, err
 	}
-	return s.keep, nil
+	return credential.Account(user), s.keep, nil
 }
 
 const manifest = `{"tools":[
@@ -97,7 +103,7 @@ func newRig(t *testing.T, requireGrant bool) *rig {
 		Setup:        &setup{creds: r.creds},
 		Label:        func(a account) string { return a.User },
 		Manifest:     m,
-		OnForget:     func(sub string) { r.forgot = append(r.forgot, sub) },
+		OnForget:     func(sub, _ string) { r.forgot = append(r.forgot, sub) },
 		OnForgetAll:  func() { r.forgotAl++ },
 	})
 	r.mux = http.NewServeMux()
@@ -114,7 +120,7 @@ func newRig(t *testing.T, requireGrant bool) *rig {
 
 func (r *rig) connect(t *testing.T, sub, user string) {
 	t.Helper()
-	_ = r.creds.Put(context.Background(), sub, account{User: user, Secret: "pw"})
+	_ = r.creds.Put(context.Background(), sub, user, account{User: user, Secret: "pw"})
 }
 
 func (r *rig) do(method, path string, headers map[string]string, body string) *httptest.ResponseRecorder {
@@ -271,7 +277,7 @@ func TestExpiredGrantIsToldToRenew(t *testing.T) {
 	r := newRig(t, true)
 	r.connect(t, "holder-1", "u@example.com")
 	_, _ = r.svc.Grants().Mint(context.Background(), "holder-1", grant.Grant{
-		Subject: "app:" + otherApp, Permissions: []grant.Permission{grant.Read},
+		Subject: "app:" + otherApp, Account: "u@example.com", Permissions: []grant.Permission{grant.Read},
 	})
 	w := r.do(http.MethodPost, "/tools/read_thing", asUser("holder-1", otherApp), `{}`)
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "expired") || !strings.Contains(w.Body.String(), "request_access") {
@@ -457,7 +463,7 @@ func TestMintWithSetupConnectsFirst(t *testing.T) {
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "refused these details") {
 		t.Fatalf("the provider's refusal: %d %s", w.Code, w.Body)
 	}
-	if _, err := r.creds.Get(context.Background(), "holder-1"); !errors.Is(err, credential.ErrNone) {
+	if _, err := r.creds.Get(context.Background(), "holder-1", ""); !errors.Is(err, credential.ErrNone) {
 		t.Fatal("an unproven credential was kept")
 	}
 	if w := r.do(http.MethodGet, "/v1/apps", asHolder("holder-1"), ""); !strings.Contains(w.Body.String(), `"apps":[]`) {
@@ -580,7 +586,7 @@ func TestRevokeIsTheRealThing(t *testing.T) {
 	r.connect(t, "user-1", "u@example.com")
 	first := r.mint(t, "user-1", []string{"read"})
 	second, err := r.svc.Grants().Mint(context.Background(), "user-1", grant.Grant{
-		Subject: "app:" + otherApp, Permissions: []grant.Permission{grant.Read}, ExpiresAt: time.Now().Add(time.Hour),
+		Subject: "app:" + otherApp, Account: "u@example.com", Permissions: []grant.Permission{grant.Read}, ExpiresAt: time.Now().Add(time.Hour),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -592,7 +598,7 @@ func TestRevokeIsTheRealThing(t *testing.T) {
 	if w := r.do(http.MethodDelete, "/v1/capabilities/"+first, asHolder("user-1"), ""); w.Code != http.StatusNoContent {
 		t.Fatalf("revoke = %d, want 204", w.Code)
 	}
-	if _, err := r.creds.Get(context.Background(), "user-1"); err != nil {
+	if _, err := r.creds.Get(context.Background(), "user-1", ""); err != nil {
 		t.Fatal("the credential was destroyed while another capability was still live")
 	}
 	if len(r.forgot) != 0 {
@@ -608,7 +614,7 @@ func TestRevokeIsTheRealThing(t *testing.T) {
 	if w := r.do(http.MethodDelete, "/v1/grants/"+second.ID, asHolder("user-1"), ""); w.Code != http.StatusOK {
 		t.Fatalf("older revoke = %d, want 200", w.Code)
 	}
-	if _, err := r.creds.Get(context.Background(), "user-1"); !errors.Is(err, credential.ErrNone) {
+	if _, err := r.creds.Get(context.Background(), "user-1", ""); !errors.Is(err, credential.ErrNone) {
 		t.Fatal("the last capability went and the credential outlived it")
 	}
 	if len(r.forgot) != 1 || r.forgot[0] != "user-1" {
@@ -725,7 +731,7 @@ func TestConfigureGatesAndReconfigureForgets(t *testing.T) {
 	if w := r.do(http.MethodPost, "/configure", nil, `{}`); w.Code != http.StatusOK {
 		t.Fatal(w.Body)
 	}
-	if _, err := r.creds.Get(context.Background(), "holder-1"); err != nil {
+	if _, err := r.creds.Get(context.Background(), "holder-1", ""); err != nil {
 		t.Fatalf("the same settings again must keep what is in memory: %v", err)
 	}
 	if r.forgotAl != 0 {
@@ -735,10 +741,10 @@ func TestConfigureGatesAndReconfigureForgets(t *testing.T) {
 	if w := r.do(http.MethodPost, "/configure", nil, `{"idp_issuer":"https://other.example"}`); w.Code != http.StatusOK {
 		t.Fatal(w.Body)
 	}
-	if _, err := r.creds.Get(context.Background(), "holder-1"); err == nil {
+	if _, err := r.creds.Get(context.Background(), "holder-1", ""); err == nil {
 		t.Fatal("a credential approved under the old issuer survived the new one")
 	}
-	if _, err := r.svc.Grants().Find(context.Background(), "holder-1", "app:"+testApp); err == nil {
+	if len(r.svc.Grants().ForApp(context.Background(), "holder-1", "app:"+testApp)) != 0 {
 		t.Fatal("a capability approved under the old issuer survived the new one")
 	}
 	if r.forgotAl != 1 {
@@ -761,10 +767,10 @@ func TestCloseForgetsEverything(t *testing.T) {
 	if err := r.svc.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.creds.Get(context.Background(), "holder-1"); err == nil {
+	if _, err := r.creds.Get(context.Background(), "holder-1", ""); err == nil {
 		t.Fatal("Close left a credential behind")
 	}
-	if _, err := r.svc.Grants().Find(context.Background(), "holder-1", "app:"+testApp); err == nil {
+	if len(r.svc.Grants().ForApp(context.Background(), "holder-1", "app:"+testApp)) != 0 {
 		t.Fatal("Close left a capability behind")
 	}
 	if r.forgotAl != 1 {

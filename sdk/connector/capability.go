@@ -30,7 +30,7 @@ import (
 // because after a restart both the credential and the capability are gone
 // and the holder's device must be asked afresh, which is a different
 // instruction to the agent than "ask the user to approve".
-func (s *Service[T]) Authorise(r *http.Request, sub string, need grant.Permission) error {
+func (s *Service[T]) Authorise(r *http.Request, sub, account string, need grant.Permission) error {
 	if !s.o.RequireGrant {
 		return nil
 	}
@@ -38,7 +38,7 @@ func (s *Service[T]) Authorise(r *http.Request, sub string, need grant.Permissio
 	if app == "" {
 		return errors.New("this call arrives with no verified calling app; the runtime must vouch for one")
 	}
-	g, err := s.Grants().Find(r.Context(), sub, app)
+	g, err := s.Grants().Find(r.Context(), sub, app, account)
 	if err != nil {
 		// Written for the agent that relays them: what is missing, what the
 		// user does about it, and where. Access to a resource of this kind
@@ -48,7 +48,7 @@ func (s *Service[T]) Authorise(r *http.Request, sub string, need grant.Permissio
 			return errors.New("the user's approval for this assistant to use their " + s.o.Resource + " has expired. " +
 				"Ask them whether to renew it; if they agree, call request_access for their " + s.o.Kind + " resource again, " +
 				"and they approve it on their device")
-		case errors.Is(err, grant.ErrNoGrant) && s.Grants().Revoked(r.Context(), sub, app):
+		case errors.Is(err, grant.ErrNoGrant) && s.Grants().Revoked(r.Context(), sub, app, account):
 			return ErrRevoked
 		case errors.Is(err, grant.ErrNoGrant):
 			// "Nothing has been sent" is the load-bearing sentence. Told
@@ -82,12 +82,20 @@ var ErrRevoked = errors.New("the holder revoked this app's access")
 // question they just said no to. On dev, a routine did exactly that the
 // moment the holder disconnected their mailbox (2026-09-28). The flag
 // "revoked" lets a harness stop without parsing the sentence.
-func (s *Service[T]) RevokedRefusal(w http.ResponseWriter) {
-	web.WriteJSON(w, http.StatusForbidden, map[string]any{
-		"error": "the user revoked this assistant's access to their " + s.o.Resource + ". Do not call request_access for it " +
+func (s *Service[T]) RevokedRefusal(w http.ResponseWriter, account string) {
+	what := "their " + s.o.Resource
+	if account != "" {
+		what += " " + account
+	}
+	body := map[string]any{
+		"error": "the user revoked this assistant's access to " + what + ". Do not call request_access for it " +
 			"and do not ask them to reconnect it unless they ask you to; if a task needs it, tell them it is disconnected",
 		"revoked": true,
-	})
+	}
+	if account != "" {
+		body["account"] = account
+	}
+	web.WriteJSON(w, http.StatusForbidden, body)
 }
 
 // CredentialNeeded is the one refusal every tool call and the change feed
@@ -102,15 +110,25 @@ func (s *Service[T]) RevokedRefusal(w http.ResponseWriter) {
 // and change nothing. Only ask_again makes the device ask afresh, at which
 // point it sends the details it kept, or asks the holder for them, on the
 // approval screen. Never a retry loop, never a page to visit.
-func (s *Service[T]) CredentialNeeded(w http.ResponseWriter) {
-	web.WriteJSON(w, http.StatusForbidden, map[string]any{
-		"error": "the user's " + s.o.Resource + " details are not in this service's memory: it keeps none at rest, they are on the user's device. " +
+func (s *Service[T]) CredentialNeeded(w http.ResponseWriter, account string) {
+	what := "the user's " + s.o.Resource + " details"
+	if account != "" {
+		what += " for " + account
+	}
+	body := map[string]any{
+		"error": what + " are not in this service's memory: it keeps none at rest, they are on the user's device. " +
 			"Ask the user, then call request_access for their " + s.o.Kind + " resource WITH ask_again true, " +
 			"because their device's record may still say approved and only ask_again makes it ask afresh; " +
 			"their device then sends the saved details, or asks for them, on the approval screen",
 		"credential_needed": true,
 		"needs_holder":      true,
-	})
+	}
+	// Which account, when one was named, so the ask that follows re-supplies
+	// that one.
+	if account != "" {
+		body["account"] = account
+	}
+	web.WriteJSON(w, http.StatusForbidden, body)
 }
 
 func permsText(ps []grant.Permission) string {
@@ -133,6 +151,13 @@ type View struct {
 	SubjectAppID  string   `json:"subject_app_id"`
 	CreatedUnix   int64    `json:"created_unix"`
 	ExpiresUnix   int64    `json:"expires_unix,omitempty"`
+	// Which account, and what the connector says it is, for the wallet to
+	// group by (Description). Absent on a grant that names no account.
+	Account    string `json:"account,omitempty"`
+	ProviderID string `json:"provider_id,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Product    string `json:"product,omitempty"`
+	Category   string `json:"category,omitempty"`
 }
 
 func viewOf(g grant.Grant, kind, label string) View {
@@ -150,23 +175,37 @@ func viewOf(g grant.Grant, kind, label string) View {
 		SubjectAppID:  g.Subject,
 		CreatedUnix:   g.IssuedAt.Unix(),
 		ExpiresUnix:   g.ExpiresAt.Unix(),
+		Account:       g.Account,
 	}
 }
 
 const notAHolder = "this call is not authenticated as a holder"
 
-// label is what the holder connected, advisory, for the wallet's rows. A
-// holder with no credential in memory can still have capabilities in flight,
-// so its absence is not an error.
-func (s *Service[T]) label(ctx context.Context, sub string) string {
-	if s.o.Label == nil {
-		return ""
-	}
-	cred, err := s.Credentials().Get(ctx, sub)
+// describe is what the holder connected as this account, advisory, for the
+// wallet's rows: its label and what the connector says it is. A holder with
+// no credential in memory can still have capabilities in flight, so its
+// absence is not an error; the account itself is the label then.
+func (s *Service[T]) describe(ctx context.Context, sub, account string) (string, Description) {
+	cred, err := s.Credentials().Get(ctx, sub, account)
 	if err != nil {
-		return ""
+		return account, Description{}
 	}
-	return s.o.Label(cred)
+	label := account
+	if s.o.Label != nil {
+		if l := s.o.Label(cred); l != "" {
+			label = l
+		}
+	}
+	var d Description
+	if s.o.Describe != nil {
+		d = s.o.Describe(cred)
+	}
+	return label, d
+}
+
+// declare fills what a View says about one account.
+func (s *Service[T]) declare(v *View, d Description) {
+	v.ProviderID, v.Provider, v.Product, v.Category = d.ProviderID, d.ProviderName, d.Product, s.o.Category
 }
 
 // capabilityRoutes are the holder-facing surface: what the wallet calls to
@@ -209,13 +248,19 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 			web.WriteErr(w, http.StatusServiceUnavailable, configure.ErrNotConfigured.Error())
 			return
 		}
-		_, err := s.Credentials().Get(r.Context(), sub)
-		switch {
-		case err == nil:
+		// Nothing is needed when the account asked about (or, with none
+		// named, any account) is already in memory: the mint then covers it
+		// without a question.
+		held := s.Credentials().Accounts(r.Context(), sub)
+		if want := credential.Account(r.URL.Query().Get("account")); want != "" {
+			for _, a := range held {
+				if a == want {
+					web.WriteJSON(w, http.StatusOK, map[string]any{"needed": false})
+					return
+				}
+			}
+		} else if len(held) > 0 {
 			web.WriteJSON(w, http.StatusOK, map[string]any{"needed": false})
-			return
-		case !errors.Is(err, credential.ErrNone):
-			web.WriteErr(w, http.StatusServiceUnavailable, s.recordError(err))
 			return
 		}
 		out := s.question(r, nil)
@@ -241,14 +286,16 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 			web.WriteErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		label := s.label(r.Context(), sub)
 		now := time.Now()
 		out := make([]View, 0, len(list))
 		for _, g := range list {
 			if !g.Live(now) {
 				continue
 			}
-			out = append(out, viewOf(g, s.o.Kind, label))
+			label, d := s.describe(r.Context(), sub, g.Account)
+			v := viewOf(g, s.o.Kind, label)
+			s.declare(&v, d)
+			out = append(out, v)
 		}
 		web.WriteJSON(w, http.StatusOK, map[string]any{"capabilities": out})
 	})
@@ -264,7 +311,8 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 			web.WriteErr(w, http.StatusUnauthorized, notAHolder)
 			return
 		}
-		if err := s.Grants().Revoke(r.Context(), sub, r.PathValue("id")); err != nil {
+		g, err := s.Grants().Revoke(r.Context(), sub, r.PathValue("id"))
+		if err != nil {
 			switch {
 			case errors.Is(err, grant.ErrGone):
 				web.WriteErr(w, http.StatusGone, "this capability was already revoked")
@@ -275,7 +323,7 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 			}
 			return
 		}
-		s.DropCredentialIfUnused(r.Context(), sub)
+		s.DropCredentialIfUnused(r.Context(), sub, g.Account)
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -305,7 +353,8 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 			web.WriteErr(w, http.StatusUnauthorized, notAHolder)
 			return
 		}
-		if err := s.Grants().Revoke(r.Context(), sub, r.PathValue("id")); err != nil {
+		g, err := s.Grants().Revoke(r.Context(), sub, r.PathValue("id"))
+		if err != nil {
 			if errors.Is(err, grant.ErrNoGrant) || errors.Is(err, grant.ErrGone) {
 				web.WriteErr(w, http.StatusNotFound, "no such capability for this holder")
 				return
@@ -313,7 +362,7 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 			web.WriteErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.DropCredentialIfUnused(r.Context(), sub)
+		s.DropCredentialIfUnused(r.Context(), sub, g.Account)
 		web.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 	})
 }
@@ -361,9 +410,15 @@ func (s *Service[T]) mint(w http.ResponseWriter, r *http.Request) {
 	// kept editable. The wallet sends the answers it kept without being asked
 	// after a restart here, so this branch is also how a credential comes
 	// back into memory.
+	//
+	// Which account the capability covers comes from the holder's side only:
+	// the account their answers connected, or the one account they have here.
+	// Never from the requesting app's request: an app naming the mailbox it
+	// gets is the thing grant.Request.Validate exists to refuse.
 	var keep map[string]any
+	account := ""
 	if len(req.Setup) > 0 && s.o.Setup != nil {
-		keep, err = s.o.Setup.Connect(r, sub, req.Setup)
+		account, keep, err = s.o.Setup.Connect(r, sub, req.Setup)
 		if err != nil {
 			var ask *ElicitError
 			var typed *Error
@@ -379,13 +434,15 @@ func (s *Service[T]) mint(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cred, err := s.Credentials().Get(r.Context(), sub)
+	_, err = s.Credentials().Get(r.Context(), sub, account)
 	if err != nil {
 		// Approving access to a credential that is not in memory would mint
 		// a capability over nothing and read, on the holder's screen, as
 		// though it had worked. The answer is the question instead, so the
-		// holder connects on this same screen.
-		if errors.Is(err, credential.ErrNone) {
+		// holder connects on this same screen. With several accounts here
+		// and none answered, the same question is how they say which: its
+		// first step is the address.
+		if errors.Is(err, credential.ErrNone) || errors.Is(err, credential.ErrAmbiguous) {
 			web.WriteJSON(w, http.StatusPreconditionRequired, map[string]any{"elicit": s.question(r, req.Setup)})
 			return
 		}
@@ -393,8 +450,15 @@ func (s *Service[T]) mint(w http.ResponseWriter, r *http.Request) {
 		web.WriteErr(w, http.StatusInternalServerError, s.recordError(err))
 		return
 	}
+	if account == "" {
+		// The one account the holder has here.
+		if held := s.Credentials().Accounts(r.Context(), sub); len(held) == 1 {
+			account = held[0]
+		}
+	}
 	g, err := s.Grants().Mint(r.Context(), sub, grant.Grant{
 		Subject:     subject,
+		Account:     account,
 		Permissions: perms,
 		ExpiresAt:   time.Unix(req.ExpiresUnix, 0),
 	})
@@ -402,6 +466,7 @@ func (s *Service[T]) mint(w http.ResponseWriter, r *http.Request) {
 		web.WriteErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	label, d := s.describe(r.Context(), sub, account)
 	// service_result is opaque to the wallet and forwarded verbatim to the
 	// app, which is how the app learns its coordinates without the wallet
 	// holding them as meaningful values. Deliberately says which account was
@@ -416,22 +481,23 @@ func (s *Service[T]) mint(w http.ResponseWriter, r *http.Request) {
 		"capability_id": g.ID,
 		"nonce":         req.Nonce,
 		"expires_unix":  g.ExpiresAt.Unix(),
+		// Flat strings, as it always was: the app's runtime records this
+		// verbatim, and the wallet groups its rows by provider, product and
+		// account from it (the service declares; the wallet never names a
+		// product itself).
 		"service_result": map[string]string{
-			"account": s.labelOf(cred),
-			"kind":    s.o.Kind,
+			"account":     label,
+			"kind":        s.o.Kind,
+			"provider_id": d.ProviderID,
+			"provider":    d.ProviderName,
+			"product":     d.Product,
+			"category":    s.o.Category,
 		},
 	}
 	if len(keep) > 0 {
 		out["keep"] = keep
 	}
 	web.WriteJSON(w, http.StatusOK, out)
-}
-
-func (s *Service[T]) labelOf(cred T) string {
-	if s.o.Label == nil {
-		return ""
-	}
-	return s.o.Label(cred)
 }
 
 // DropCredentialIfUnused forgets the holder's credential, and tells the
@@ -449,19 +515,29 @@ func (s *Service[T]) labelOf(cred T) string {
 // did not withdraw. When the last one goes there is nothing left that may use
 // it, and keeping it would mean holding a credential nobody is authorised
 // against.
-func (s *Service[T]) DropCredentialIfUnused(ctx context.Context, sub string) {
+//
+// Per account: another account of the same holder, and the apps that use it,
+// are untouched.
+func (s *Service[T]) DropCredentialIfUnused(ctx context.Context, sub, account string) {
 	remaining, err := s.Grants().List(ctx, sub)
 	if err != nil {
 		log.Printf("[capabilities] holder %.8s…: cannot tell whether the %s credential is still in use: %v", sub, s.o.Resource, err)
 		return
 	}
+	account = credential.Account(account)
 	now := time.Now()
 	for _, g := range remaining {
-		if g.Live(now) {
+		if g.Live(now) && g.Account == account {
 			return
 		}
 	}
-	if err := s.Credentials().Delete(ctx, sub); err != nil {
+	if account == "" {
+		// A grant from before accounts names none: the holder's only one.
+		if held := s.Credentials().Accounts(ctx, sub); len(held) == 1 {
+			account = held[0]
+		}
+	}
+	if err := s.Credentials().Delete(ctx, sub, account); err != nil {
 		// The capability IS revoked and the app can no longer use it, so this
 		// is not reported to the holder as a failure. It is logged because a
 		// credential that outlives every grant over it is exactly the thing
@@ -470,7 +546,7 @@ func (s *Service[T]) DropCredentialIfUnused(ctx context.Context, sub string) {
 		return
 	}
 	if s.o.OnForget != nil {
-		s.o.OnForget(sub)
+		s.o.OnForget(sub, account)
 	}
-	log.Printf("[capabilities] holder %.8s…: last capability revoked, %s credential forgotten and its connections closed", sub, s.o.Resource)
+	log.Printf("[capabilities] holder %.8s…: last capability over one %s account revoked, its credential forgotten and its connections closed", sub, s.o.Resource)
 }

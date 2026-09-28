@@ -224,7 +224,7 @@ func mintBody(setup map[string]any, perms ...string) string {
 // token would, and mints the capability over it.
 func (r *rig) connect(t *testing.T, sub string, perms ...string) {
 	t.Helper()
-	_ = r.s.credStore().Put(context.Background(), sub, store.Account{
+	_ = r.s.credStore().Put(context.Background(), sub, sub+"@example.org", store.Account{
 		Provider: cloud.ProviderMicrosoft, User: sub + "@example.org", DriveID: "d1", LinkedAt: time.Now(),
 		RefreshToken: "rt-1", AccessToken: "at-1", Expiry: time.Now().Add(time.Hour),
 	})
@@ -427,7 +427,7 @@ func TestRefusals(t *testing.T) {
 		t.Fatalf("no credential: %d %s", w.Code, w.Body)
 	}
 	// A credential but no capability.
-	_ = r.s.credStore().Put(context.Background(), "u2", store.Account{Provider: cloud.ProviderMicrosoft, User: "u2@example.org", AccessToken: "at", Expiry: time.Now().Add(time.Hour)})
+	_ = r.s.credStore().Put(context.Background(), "u2", "u2@example.org", store.Account{Provider: cloud.ProviderMicrosoft, User: "u2@example.org", AccessToken: "at", Expiry: time.Now().Add(time.Hour)})
 	if w := r.call(t, "u2", "list_drives", `{}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "request_access") {
 		t.Fatalf("no capability: %d %s", w.Code, w.Body)
 	}
@@ -437,9 +437,9 @@ func TestRefusals(t *testing.T) {
 	}
 	// The provider refusing the bearer is a 502 that says what to do.
 	r.connect(t, "u3")
-	acct, _ := r.s.credStore().Get(context.Background(), "u3")
+	acct, _ := r.s.credStore().Get(context.Background(), "u3", "")
 	acct.AccessToken = "bad-token"
-	_ = r.s.credStore().Put(context.Background(), "u3", acct)
+	_ = r.s.credStore().Put(context.Background(), "u3", acct.User, acct)
 	if w := r.call(t, "u3", "list_drives", `{}`); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "ask_again") {
 		t.Fatalf("refused bearer: %d %s", w.Code, w.Body)
 	}
@@ -476,7 +476,7 @@ func TestRevokeDropsTheDriver(t *testing.T) {
 	if w := r.do(http.MethodDelete, "/v1/capabilities/"+caps.Capabilities[0].ID, asHolder("u1"), ""); w.Code != http.StatusNoContent {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}
-	if _, err := r.s.credStore().Get(context.Background(), "u1"); !errors.Is(err, store.ErrNoAccount) {
+	if _, err := r.s.credStore().Get(context.Background(), "u1", ""); !errors.Is(err, store.ErrNoAccount) {
 		t.Fatalf("the credential should be gone: %v", err)
 	}
 	if !r.drivers[0].closed {

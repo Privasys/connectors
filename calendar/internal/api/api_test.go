@@ -449,7 +449,7 @@ func TestPasswordSetupProvesAgainstTheServerFound(t *testing.T) {
 	if got.ServiceResult["account"] != "me@example.org" || got.ServiceResult["kind"] != cal.Kind || got.Keep != nil {
 		t.Fatalf("mint: %s", w.Body)
 	}
-	acct, err := r.s.credStore().Get(context.Background(), "h")
+	acct, err := r.s.credStore().Get(context.Background(), "h", "")
 	if err != nil || acct.Provider != store.ProviderCalDAV || acct.Endpoint != "https://dav.example.org/cal/" || acct.Secret != "pw" {
 		t.Fatalf("kept: %+v %v", acct, err)
 	}

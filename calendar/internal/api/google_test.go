@@ -152,7 +152,7 @@ func TestGoogleSignInMintAndKeptToken(t *testing.T) {
 	if strings.Contains(w.Body.String(), "at-1") {
 		t.Fatal("the access token was handed out")
 	}
-	acct, err := r.s.credStore().Get(context.Background(), "g")
+	acct, err := r.s.credStore().Get(context.Background(), "g", "")
 	if err != nil || acct.Provider != store.ProviderGoogle || acct.RefreshToken != "rt-1" || acct.AccessToken != "at-1" || acct.Principal != "/caldav/v2/me@gmail.com/user" {
 		t.Fatalf("kept: %+v %v", acct, err)
 	}
@@ -168,15 +168,15 @@ func TestGoogleSignInMintAndKeptToken(t *testing.T) {
 		t.Fatalf("a Google account serves: %d %s", w.Code, w.Body)
 	}
 	acct.Expiry = time.Now().Add(-time.Minute)
-	_ = r.s.credStore().Put(context.Background(), "g", acct)
-	r.s.dropConn("g")
+	_ = r.s.credStore().Put(context.Background(), "g", acct.User, acct)
+	r.s.dropConn("g", acct.User)
 	if w := r.do(http.MethodPost, "/tools/list_calendars", asUser("g"), `{}`); w.Code != http.StatusOK {
 		t.Fatalf("after an expiry: %d %s", w.Code, w.Body)
 	}
 	if g.refresh != 1 || r.bearers[len(r.bearers)-1] != "at-2" {
 		t.Fatalf("the expired token should have been refreshed once: refreshes=%d bearers=%v", g.refresh, r.bearers)
 	}
-	if acct, _ := r.s.credStore().Get(context.Background(), "g"); acct.AccessToken != "at-2" || acct.RefreshToken != "rt-1" {
+	if acct, _ := r.s.credStore().Get(context.Background(), "g", ""); acct.AccessToken != "at-2" || acct.RefreshToken != "rt-1" {
 		t.Fatalf("the refreshed token goes back into memory: %+v", acct)
 	}
 
@@ -186,7 +186,7 @@ func TestGoogleSignInMintAndKeptToken(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-1"`) {
 		t.Fatalf("mint with the kept token: %d %s", w.Code, w.Body)
 	}
-	if acct, err := r2.s.credStore().Get(context.Background(), "g"); err != nil || acct.AccessToken != "at-2" {
+	if acct, err := r2.s.credStore().Get(context.Background(), "g", ""); err != nil || acct.AccessToken != "at-2" {
 		t.Fatalf("connected from the kept token: %+v %v", acct, err)
 	}
 	// A kept token the provider refuses is a 502 with a sentence.
@@ -207,7 +207,7 @@ func TestGoogleSignInForAnotherAccountIsRefused(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "other@gmail.com") {
 		t.Fatalf("a sign-in for another account: %d %s", w.Code, w.Body)
 	}
-	if _, err := r.s.credStore().Get(context.Background(), "g"); err == nil {
+	if _, err := r.s.credStore().Get(context.Background(), "g", ""); err == nil {
 		t.Fatal("nothing may be kept for a mismatched sign-in")
 	}
 }

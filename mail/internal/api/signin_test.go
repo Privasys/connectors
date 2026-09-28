@@ -266,7 +266,7 @@ func TestGoogleSignInMintAndKeptToken(t *testing.T) {
 	if strings.Contains(w.Body.String(), "at-1") {
 		t.Fatal("the access token was handed out")
 	}
-	acct, err := r.s.credStore().Get(context.Background(), "g")
+	acct, err := r.s.credStore().Get(context.Background(), "g", "")
 	if err != nil || acct.Provider != store.ProviderGoogle || acct.Host != "imap.gmail.com:993" || acct.RefreshToken != "rt-1" || acct.AccessToken != "google-at-1" || acct.Secret != "" {
 		t.Fatalf("kept: %+v %v", acct, err)
 	}
@@ -285,15 +285,15 @@ func TestGoogleSignInMintAndKeptToken(t *testing.T) {
 		t.Fatalf("a Google mailbox serves: %d %s", w.Code, w.Body)
 	}
 	acct.Expiry = time.Now().Add(-time.Minute)
-	_ = r.s.credStore().Put(context.Background(), "g", acct)
-	r.s.dropConn("g")
+	_ = r.s.credStore().Put(context.Background(), "g", acct.User, acct)
+	r.s.dropConn("g", acct.User)
 	if w := r.do(http.MethodPost, "/tools/list_messages", asUser("g"), `{}`); w.Code != http.StatusOK {
 		t.Fatalf("after an expiry: %d %s", w.Code, w.Body)
 	}
 	if last := r.last(); gg.refreshes != 1 || last.Password != "bearer:google-at-2" {
 		t.Fatalf("the expired token should have been refreshed once: refreshes=%d dial=%+v", gg.refreshes, last)
 	}
-	if acct, _ := r.s.credStore().Get(context.Background(), "g"); acct.AccessToken != "google-at-2" || acct.RefreshToken != "rt-1" {
+	if acct, _ := r.s.credStore().Get(context.Background(), "g", ""); acct.AccessToken != "google-at-2" || acct.RefreshToken != "rt-1" {
 		t.Fatalf("the refreshed token goes back into memory: %+v", acct)
 	}
 
@@ -303,7 +303,7 @@ func TestGoogleSignInMintAndKeptToken(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-1"`) {
 		t.Fatalf("mint with the kept token: %d %s", w.Code, w.Body)
 	}
-	if acct, err := r2.s.credStore().Get(context.Background(), "g"); err != nil || acct.AccessToken != "google-at-2" {
+	if acct, err := r2.s.credStore().Get(context.Background(), "g", ""); err != nil || acct.AccessToken != "google-at-2" {
 		t.Fatalf("connected from the kept token: %+v %v", acct, err)
 	}
 	// A kept token the provider refuses is a 502 with a sentence, and
@@ -312,7 +312,7 @@ func TestGoogleSignInMintAndKeptToken(t *testing.T) {
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "no longer accepts") {
 		t.Fatalf("a refused kept token: %d %s", w.Code, w.Body)
 	}
-	if _, err := r2.s.credStore().Get(context.Background(), "g3"); err == nil {
+	if _, err := r2.s.credStore().Get(context.Background(), "g3", ""); err == nil {
 		t.Fatal("nothing may be kept for a refused token")
 	}
 }
@@ -334,20 +334,20 @@ func TestMicrosoftSignInRefreshesWithScopeAndRotates(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-1"`) {
 		t.Fatalf("mint with the grant: %d %s", w.Code, w.Body)
 	}
-	acct, _ := r.s.credStore().Get(context.Background(), "m")
+	acct, _ := r.s.credStore().Get(context.Background(), "m", "")
 	if acct.Provider != store.ProviderMicrosoft || acct.Host != "outlook.office365.com:993" || acct.AccessToken != "microsoft-at-1" {
 		t.Fatalf("kept: %+v", acct)
 	}
 	acct.Expiry = time.Now().Add(-time.Minute)
-	_ = r.s.credStore().Put(context.Background(), "m", acct)
-	r.s.dropConn("m")
+	_ = r.s.credStore().Put(context.Background(), "m", acct.User, acct)
+	r.s.dropConn("m", acct.User)
 	if w := r.do(http.MethodPost, "/tools/list_messages", asUser("m"), `{}`); w.Code != http.StatusOK {
 		t.Fatalf("after an expiry: %d %s", w.Code, w.Body)
 	}
 	if last := r.last(); ms.refreshes != 1 || last.Password != "bearer:microsoft-at-2" || last.Host != "outlook.office365.com:993" {
 		t.Fatalf("refreshed once with the scope: refreshes=%d dial=%+v", ms.refreshes, last)
 	}
-	if acct, _ := r.s.credStore().Get(context.Background(), "m"); acct.RefreshToken != "rt-2" {
+	if acct, _ := r.s.credStore().Get(context.Background(), "m", ""); acct.RefreshToken != "rt-2" {
 		t.Fatalf("the rotated refresh token is the one kept: %+v", acct)
 	}
 	// A restart: the wallet sends rt-1 (what it was last told), the refresh
@@ -359,10 +359,10 @@ func TestMicrosoftSignInRefreshesWithScopeAndRotates(t *testing.T) {
 	}
 	// A refresh Microsoft refuses at a tool call sends the agent to the
 	// holder's device.
-	acct, _ = r2.s.credStore().Get(context.Background(), "m")
+	acct, _ = r2.s.credStore().Get(context.Background(), "m", "")
 	acct.RefreshToken, acct.Expiry = "rt-revoked", time.Now().Add(-time.Minute)
-	_ = r2.s.credStore().Put(context.Background(), "m", acct)
-	r2.s.dropConn("m")
+	_ = r2.s.credStore().Put(context.Background(), "m", acct.User, acct)
+	r2.s.dropConn("m", acct.User)
 	w = r2.do(http.MethodPost, "/tools/list_messages", asUser("m"), `{}`)
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "request_access") || !strings.Contains(w.Body.String(), "ask_again") {
 		t.Fatalf("a refused refresh at a tool call: %d %s", w.Code, w.Body)
@@ -383,7 +383,7 @@ func TestSignInForAnotherAddressIsRefused(t *testing.T) {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "other@") {
 			t.Fatalf("%s: a sign-in for another account: %d %s", user, w.Code, w.Body)
 		}
-		if _, err := r.s.credStore().Get(context.Background(), "h"); err == nil {
+		if _, err := r.s.credStore().Get(context.Background(), "h", ""); err == nil {
 			t.Fatal("nothing may be kept for a mismatched sign-in")
 		}
 	}
@@ -402,7 +402,7 @@ func TestSignInIsProvedAgainstTheMailbox(t *testing.T) {
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "would not open") {
 		t.Fatalf("an unprovable token set: %d %s", w.Code, w.Body)
 	}
-	if _, err := r.s.credStore().Get(context.Background(), "h"); err == nil {
+	if _, err := r.s.credStore().Get(context.Background(), "h", ""); err == nil {
 		t.Fatal("an unproven token set was kept")
 	}
 }

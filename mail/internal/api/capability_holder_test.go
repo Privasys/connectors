@@ -26,16 +26,16 @@ type capabilityView = connector.View
 func holderServer(t *testing.T) (*Server, *store.Memory, *fakeDriver, *fakeDriver) {
 	t.Helper()
 	cs := store.NewMemory()
-	_ = cs.Put(context.Background(), "user-1", store.Account{Provider: "imap", User: "u@example.com", Secret: "pw"})
+	_ = cs.Put(context.Background(), "user-1", "u@example.com", store.Account{Provider: "imap", User: "u@example.com", Secret: "pw"})
 	tools, feed := &fakeDriver{}, &fakeDriver{}
 	s := New(cs, grant.NewMemory(), false)
-	s.conns["user-1"] = &conn{drv: tools, used: time.Now()}
-	s.feeds["user-1"] = &conn{drv: feed, used: time.Now()}
+	s.conns[poolKey("user-1", "u@example.com")] = &conn{drv: tools, used: time.Now()}
+	s.feeds[poolKey("user-1", "u@example.com")] = &conn{drv: feed, used: time.Now()}
 	return s, cs, tools, feed
 }
 
 func credentialGone(cs store.Store, sub string) bool {
-	_, err := cs.Get(context.Background(), sub)
+	_, err := cs.Get(context.Background(), sub, "")
 	return errors.Is(err, store.ErrNoAccount)
 }
 
@@ -120,8 +120,8 @@ func TestLastRevokeForgetsTheCredentialAndClosesTheConnections(t *testing.T) {
 		t.Fatalf("the mailbox connections outlived the credential (tools closed %v, feed closed %v)", tools.closed, feed.closed)
 	}
 	s.mu.Lock()
-	_, pooled := s.conns["user-1"]
-	_, pooledFeed := s.feeds["user-1"]
+	_, pooled := s.conns[poolKey("user-1", "u@example.com")]
+	_, pooledFeed := s.feeds[poolKey("user-1", "u@example.com")]
 	s.mu.Unlock()
 	if pooled || pooledFeed {
 		t.Fatal("a closed connection was left in the pool")
@@ -164,6 +164,7 @@ func TestRevokingOneOfTwoKeepsTheCredential(t *testing.T) {
 	// same app replaces rather than accumulates.
 	second, err := s.grantStore().Mint(context.Background(), "user-1", grant.Grant{
 		Subject:     "app:0123456789abcdef0123456789abcdef",
+		Account:     "u@example.com",
 		Permissions: []grant.Permission{grant.Read},
 		ExpiresAt:   time.Now().Add(24 * time.Hour),
 	})

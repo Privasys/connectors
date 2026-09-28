@@ -225,7 +225,7 @@ func TestSignInForAnotherAddressIsRefused(t *testing.T) {
 			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), r.identity) {
 				t.Fatalf("a sign-in for another account: %d %s", w.Code, w.Body)
 			}
-			if _, err := r.s.credStore().Get(t.Context(), "u1"); err == nil {
+			if _, err := r.s.credStore().Get(t.Context(), "u1", ""); err == nil {
 				t.Fatal("nothing may be kept for a mismatched sign-in")
 			}
 			w = r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(map[string]any{"user": c.user, "kept": map[string]any{"refresh_token": "rt-1", "provider": c.slug}}))
@@ -241,7 +241,7 @@ func TestSignInForAnotherAddressIsRefused(t *testing.T) {
 func TestExpiredAccessTokenIsRefreshed(t *testing.T) {
 	zoom, ms := newFakeAuth(t, true, true), newFakeAuth(t, false, false)
 	r := oauthRig(t, zoom, ms)
-	_ = r.s.credStore().Put(t.Context(), "u1", store.Account{Provider: meet.ProviderZoom, User: "me@example.org", RefreshToken: "rt-1", AccessToken: "at-old"})
+	_ = r.s.credStore().Put(t.Context(), "u1", "me@example.org", store.Account{Provider: meet.ProviderZoom, User: "me@example.org", RefreshToken: "rt-1", AccessToken: "at-old"})
 	r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(nil))
 	if w := r.call(t, "u1", "list_meetings", `{}`); w.Code != http.StatusOK {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
@@ -249,7 +249,7 @@ func TestExpiredAccessTokenIsRefreshed(t *testing.T) {
 	if zoom.refresh != 1 || r.drivers[len(r.drivers)-1].tokens[0] != "at-2" {
 		t.Errorf("the driver was opened with the refreshed token: refreshes=%d tokens=%v", zoom.refresh, r.drivers[len(r.drivers)-1].tokens)
 	}
-	acct, _ := r.s.credStore().Get(t.Context(), "u1")
+	acct, _ := r.s.credStore().Get(t.Context(), "u1", "")
 	if acct.RefreshToken != "rt-2" || acct.AccessToken != "at-2" {
 		t.Errorf("the rotated tokens are kept in memory: %+v", acct.Redacted())
 	}

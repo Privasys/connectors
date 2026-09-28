@@ -164,7 +164,7 @@ func TestMicrosoftSignInMintAndKeptToken(t *testing.T) {
 	if strings.Contains(w.Body.String(), "ms-at-1") {
 		t.Fatal("the access token was handed out")
 	}
-	acct, err := r.s.credStore().Get(context.Background(), "m")
+	acct, err := r.s.credStore().Get(context.Background(), "m", "")
 	if err != nil || acct.Provider != store.ProviderMicrosoft || acct.RefreshToken != "rt-1" || acct.Endpoint != "" {
 		t.Fatalf("kept: %+v %v", acct, err)
 	}
@@ -172,15 +172,15 @@ func TestMicrosoftSignInMintAndKeptToken(t *testing.T) {
 		t.Fatalf("a Microsoft account serves through Graph: %d %s", w.Code, w.Body)
 	}
 	acct.Expiry = time.Now().Add(-time.Minute)
-	_ = r.s.credStore().Put(context.Background(), "m", acct)
-	r.s.dropConn("m")
+	_ = r.s.credStore().Put(context.Background(), "m", acct.User, acct)
+	r.s.dropConn("m", acct.User)
 	if w := r.call(t, "m", "list_calendars", `{}`); w.Code != http.StatusOK {
 		t.Fatalf("after an expiry: %d %s", w.Code, w.Body)
 	}
 	if m.refreshes != 1 || r.bearers[len(r.bearers)-1] != "ms-at-2" {
 		t.Fatalf("refreshed once, with the scope: refreshes=%d bearers=%v", m.refreshes, r.bearers)
 	}
-	if acct, _ := r.s.credStore().Get(context.Background(), "m"); acct.RefreshToken != "rt-2" {
+	if acct, _ := r.s.credStore().Get(context.Background(), "m", ""); acct.RefreshToken != "rt-2" {
 		t.Fatalf("the rotated refresh token goes back into memory: %+v", acct)
 	}
 
@@ -209,7 +209,7 @@ func TestMicrosoftSignInForAnotherAccountIsRefused(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "other@tenant.example") {
 		t.Fatalf("a sign-in for another account: %d %s", w.Code, w.Body)
 	}
-	if _, err := r.s.credStore().Get(context.Background(), "m"); err == nil {
+	if _, err := r.s.credStore().Get(context.Background(), "m", ""); err == nil {
 		t.Fatal("nothing may be kept for a mismatched sign-in")
 	}
 	w = r.do(http.MethodPost, "/v1/capabilities", asHolder("m"), mintBody(map[string]any{"user": "me@tenant.example", "kept": map[string]any{"refresh_token": "rt-1", "provider": "microsoft"}}))

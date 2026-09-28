@@ -52,6 +52,7 @@ import (
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/store"
 	"github.com/Privasys/connectors/sdk/connector"
+	"github.com/Privasys/connectors/sdk/credential"
 	"github.com/Privasys/connectors/sdk/provider"
 )
 
@@ -150,16 +151,45 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 // Connect proves the answers and keeps the credential, before a mint: a 428
 // for one more question (the wallet asks it and mints again with all the
 // answers), a 502 when the provider refused the details.
-func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (map[string]any, error) {
+func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (string, map[string]any, error) {
 	user := str(answers, "user")
 	if user == "" || provider.Domain(user) == "" {
-		return nil, &connector.ElicitError{Elicit: addressElicit()}
+		return "", nil, &connector.ElicitError{Elicit: addressElicit()}
 	}
+	// A mailbox already connected here, answered with its address alone, is
+	// that account: nothing to prove again. It is how a holder with several
+	// mailboxes says which one another app may use.
+	if onlyAddress(answers) {
+		if _, err := p.s.credStore().Get(r.Context(), sub, user); err == nil {
+			return credential.Account(user), nil, nil
+		}
+	}
+	var keep map[string]any
+	var err error
 	switch who := p.s.who.Of(r.Context(), user); who {
 	case provider.Google, provider.Microsoft:
-		return p.connectSignIn(r, sub, who, user, answers)
+		keep, err = p.connectSignIn(r, sub, who, user, answers)
+	default:
+		keep, err = p.connectPassword(r.Context(), sub, mailboxDetails{User: user, Password: str(answers, "password"), Host: str(answers, "host")})
 	}
-	return p.connectPassword(r.Context(), sub, mailboxDetails{User: user, Password: str(answers, "password"), Host: str(answers, "host")})
+	if err != nil {
+		return "", nil, err
+	}
+	return credential.Account(user), keep, nil
+}
+
+// onlyAddress says the answers carry the address and nothing else.
+func onlyAddress(answers map[string]any) bool {
+	for k, v := range answers {
+		if k == "user" {
+			continue
+		}
+		if s, ok := v.(string); ok && s == "" {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // ---------------------------------------------------------------- password
@@ -226,10 +256,10 @@ func (s *Server) keepMailbox(ctx context.Context, sub string, req mailboxDetails
 // keep holds a proven credential in memory and drops any connection opened
 // with the previous one.
 func (s *Server) keep(ctx context.Context, sub string, acct store.Account) error {
-	if err := s.credStore().Put(ctx, sub, acct); err != nil {
+	if err := s.credStore().Put(ctx, sub, acct.User, acct); err != nil {
 		return err
 	}
-	s.dropConn(sub) // any cached connection is for the old credential
+	s.dropConn(sub, acct.User) // any cached connection is for the old credential
 	return nil
 }
 

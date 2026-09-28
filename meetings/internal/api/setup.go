@@ -41,6 +41,7 @@ import (
 	"github.com/Privasys/connectors/meetings/internal/meet"
 	"github.com/Privasys/connectors/meetings/internal/store"
 	"github.com/Privasys/connectors/sdk/connector"
+	"github.com/Privasys/connectors/sdk/credential"
 	"github.com/Privasys/connectors/sdk/oauth"
 	"github.com/Privasys/connectors/sdk/provider"
 )
@@ -217,8 +218,41 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 	return p.signInElicit(r, slug, user)
 }
 
-// Connect proves the answers and keeps the credential.
-func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (map[string]any, error) {
+// Connect proves the answers, keeps the credential, and names the account
+// connected. An address already connected here, answered alone, is that
+// account, nothing to prove again: it is how a holder with several accounts
+// says which one another app may use.
+func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (string, map[string]any, error) {
+	user := credential.Account(str(answers, "user"))
+	if user != "" && onlyAddress(answers) {
+		if acct, err := p.s.credStore().Get(r.Context(), sub, user); err == nil {
+			var keep map[string]any
+			if acct.RefreshToken != "" {
+				keep = map[string]any{"refresh_token": acct.RefreshToken, "provider": acct.Provider}
+			}
+			return user, keep, nil
+		}
+	}
+	keep, err := p.connect(r, sub, answers)
+	if err != nil {
+		return "", nil, err
+	}
+	return user, keep, nil
+}
+
+// onlyAddress says the answers carry the address and nothing else.
+func onlyAddress(answers map[string]any) bool {
+	for k, v := range answers {
+		if s, ok := v.(string); k == "user" || (ok && s == "") {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// connect proves the answers and keeps the credential.
+func (p *setup) connect(r *http.Request, sub string, answers map[string]any) (map[string]any, error) {
 	ctx := r.Context()
 	user, slug, ask := p.step(r, answers)
 	if ask != nil {
@@ -230,7 +264,7 @@ func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (ma
 	// proven and current: a mint for a second app, or a wallet re-sending
 	// what it kept, must not spend a refresh at the provider, and the
 	// wallet gets the token that is current now.
-	if acct, err := p.s.credStore().Get(ctx, sub); err == nil && acct.Provider == slug && acct.RefreshToken != "" && strings.EqualFold(acct.User, user) {
+	if acct, err := p.s.credStore().Get(ctx, sub, user); err == nil && acct.Provider == slug && acct.RefreshToken != "" && strings.EqualFold(acct.User, user) {
 		return map[string]any{"refresh_token": acct.RefreshToken, "provider": slug}, nil
 	}
 
@@ -307,10 +341,10 @@ func (p *setup) keep(ctx context.Context, sub, slug, user string, t oauth.Tokens
 	if acct.User == "" {
 		acct.User = user
 	}
-	if err := p.s.credStore().Put(ctx, sub, acct); err != nil {
+	if err := p.s.credStore().Put(ctx, sub, acct.User, acct); err != nil {
 		return nil, connector.Errorf(http.StatusInternalServerError, "%v", err)
 	}
-	p.s.dropConn(sub)
+	p.s.dropConn(sub, acct.User)
 	return map[string]any{"refresh_token": t.RefreshToken, "provider": slug}, nil
 }
 

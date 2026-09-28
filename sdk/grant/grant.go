@@ -74,6 +74,12 @@ type Grant struct {
 	// caller, never read out of the request.
 	UserSub string `json:"-"`
 
+	// Account is which of the holder's connected accounts this approval
+	// covers (credential.Account: the address, lower-cased). Named by the
+	// holder on their device, never by the requesting app. "" only on a
+	// grant from before connectors held several accounts.
+	Account string `json:"account,omitempty"`
+
 	Permissions []Permission `json:"permissions"`
 	IssuedAt    time.Time    `json:"issued_at"`
 	ExpiresAt   time.Time    `json:"expires_at"`
@@ -217,20 +223,27 @@ func (r Request) Validate(now time.Time, kind string) (subject string, perms []P
 // with the wallet's next mint. Revoking here is what makes the holder's own
 // revoke button the real thing rather than a request we honour.
 type Store interface {
+	// Mint keeps one live grant per (app, account): re-approving replaces.
 	Mint(ctx context.Context, userSub string, g Grant) (Grant, error)
-	// Find returns the live grant for one app acting for one user.
-	Find(ctx context.Context, userSub, subject string) (Grant, error)
+	// Find returns the grant for one app, acting for one user, over one of
+	// their accounts: ErrNoGrant, or ErrExpired for one that lapsed.
+	Find(ctx context.Context, userSub, subject, account string) (Grant, error)
+	// ForApp lists the live grants one app holds for one user, one per
+	// account, sorted by account.
+	ForApp(ctx context.Context, userSub, subject string) []Grant
 	List(ctx context.Context, userSub string) ([]Grant, error)
-	// Revoke ends one of the holder's grants. ErrGone says this holder
-	// already revoked that id; ErrNoGrant says it was never theirs, and is
-	// deliberately the same answer as "never existed", because whether an id
-	// exists is not something to confirm to a caller who does not hold it.
-	Revoke(ctx context.Context, userSub, id string) error
-	// Revoked says the holder revoked this app's access and has not approved
-	// it again since. It is what lets a refusal say "revoked" instead of
-	// "ask the holder's device", which is the difference between an agent
-	// that stops and one that asks again the moment the holder said no.
-	Revoked(ctx context.Context, userSub, subject string) bool
+	// Revoke ends one of the holder's grants and returns it. ErrGone says
+	// this holder already revoked that id; ErrNoGrant says it was never
+	// theirs, and is deliberately the same answer as "never existed", because
+	// whether an id exists is not something to confirm to a caller who does
+	// not hold it.
+	Revoke(ctx context.Context, userSub, id string) (Grant, error)
+	// Revoked says the holder revoked this app's access to this account and
+	// has not approved it again since; an account of "" asks about any of
+	// them. It is what lets a refusal say "revoked" instead of "ask the
+	// holder's device", which is the difference between an agent that stops
+	// and one that asks again the moment the holder said no.
+	Revoked(ctx context.Context, userSub, subject, account string) bool
 	// Close forgets every grant of every holder; the store stays usable.
 	Close() error
 }
@@ -246,7 +259,7 @@ type Memory struct {
 	mu      sync.Mutex
 	by      map[string][]Grant         // userSub -> grants
 	gone    map[string]map[string]bool // userSub -> ids this holder revoked
-	revoked map[string]map[string]bool // userSub -> apps whose access the holder revoked, until approved again
+	revoked map[string]map[string]bool // userSub -> app+account the holder revoked, until approved again
 }
 
 func NewMemory() *Memory {
@@ -263,26 +276,29 @@ func (m *Memory) Mint(_ context.Context, userSub string, g Grant) (Grant, error)
 	g.UserSub = userSub
 	g.IssuedAt = time.Now()
 
-	// One live grant per app per holder. Re-approving replaces rather than
-	// accumulates, so the "apps with access" list stays something a person can
-	// read and a revoke removes the access rather than one of several copies.
+	// One live grant per app, account and holder. Re-approving replaces
+	// rather than accumulates, so the "apps with access" list stays something
+	// a person can read and a revoke removes the access rather than one of
+	// several copies. Another account of the same app is another grant.
+	g.Account = accountKey(g.Account)
 	kept := m.by[userSub][:0]
 	for _, old := range m.by[userSub] {
-		if old.Subject != g.Subject {
+		if old.Subject != g.Subject || old.Account != g.Account {
 			kept = append(kept, old)
 		}
 	}
 	m.by[userSub] = append(kept, g)
-	delete(m.revoked[userSub], g.Subject)
+	delete(m.revoked[userSub], revokedKey(g.Subject, g.Account))
 	return g, nil
 }
 
-func (m *Memory) Find(_ context.Context, userSub, subject string) (Grant, error) {
+func (m *Memory) Find(_ context.Context, userSub, subject, account string) (Grant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
+	account = accountKey(account)
 	for _, g := range m.by[userSub] {
-		if g.Subject != subject {
+		if g.Subject != subject || g.Account != account {
 			continue
 		}
 		if !g.Live(now) {
@@ -291,6 +307,20 @@ func (m *Memory) Find(_ context.Context, userSub, subject string) (Grant, error)
 		return g, nil
 	}
 	return Grant{}, ErrNoGrant
+}
+
+func (m *Memory) ForApp(_ context.Context, userSub, subject string) []Grant {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	var out []Grant
+	for _, g := range m.by[userSub] {
+		if g.Subject == subject && g.Live(now) {
+			out = append(out, g)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
+	return out
 }
 
 func (m *Memory) List(_ context.Context, userSub string) ([]Grant, error) {
@@ -306,32 +336,40 @@ func (m *Memory) List(_ context.Context, userSub string) ([]Grant, error) {
 	return out, nil
 }
 
-func (m *Memory) Revoke(_ context.Context, userSub, id string) error {
+func (m *Memory) Revoke(_ context.Context, userSub, id string) (Grant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	kept := m.by[userSub][:0]
-	found := false
+	var gone *Grant
 	for _, g := range m.by[userSub] {
 		if g.ID == id {
-			found = true
 			if m.revoked[userSub] == nil {
 				m.revoked[userSub] = map[string]bool{}
 			}
-			m.revoked[userSub][g.Subject] = true
+			m.revoked[userSub][revokedKey(g.Subject, g.Account)] = true
+			revoked := g
+			gone = &revoked
 			continue
 		}
 		kept = append(kept, g)
 	}
 	m.by[userSub] = kept
-	if !found {
+	if gone == nil {
 		if m.gone[userSub][id] {
-			return ErrGone
+			return Grant{}, ErrGone
 		}
-		return ErrNoGrant
+		return Grant{}, ErrNoGrant
 	}
 	m.remember(userSub, id)
-	return nil
+	return *gone, nil
 }
+
+// revokedKey names one app's access to one account.
+func revokedKey(subject, account string) string { return subject + "\x00" + account }
+
+// accountKey is credential.Account, repeated here so this package keeps no
+// dependency on the credential store.
+func accountKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
 // remember keeps the id of a revoked grant, per holder, so a second revoke of
 // the same one can be told from a revoke of something that was never theirs.
@@ -350,10 +388,19 @@ func (m *Memory) remember(userSub, id string) {
 	m.gone[userSub][id] = true
 }
 
-func (m *Memory) Revoked(_ context.Context, userSub, subject string) bool {
+func (m *Memory) Revoked(_ context.Context, userSub, subject, account string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.revoked[userSub][subject]
+	if account = accountKey(account); account != "" {
+		return m.revoked[userSub][revokedKey(subject, account)]
+	}
+	prefix := subject + "\x00"
+	for k := range m.revoked[userSub] {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // goneKept bounds the revoked ids remembered per holder.

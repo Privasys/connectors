@@ -114,13 +114,13 @@ func TestReconfiguringTheIssuerForgetsEveryone(t *testing.T) {
 	}
 	drv := &fakeDriver{}
 	s.mu.Lock()
-	s.conns["holder-1"] = &conn{drv: drv, used: time.Now()}
+	s.conns[poolKey("holder-1", "me@example.org")] = &conn{drv: drv, used: time.Now()}
 	s.mu.Unlock()
 
 	if w := postConfigure(t, s, `{}`); w.Code != http.StatusOK {
 		t.Fatal(w.Body)
 	}
-	if _, err := s.credStore().Get(context.Background(), "holder-1"); err != nil {
+	if _, err := s.credStore().Get(context.Background(), "holder-1", ""); err != nil {
 		t.Fatalf("the same settings again must keep what is in memory: %v", err)
 	}
 	if drv.closed {
@@ -130,10 +130,10 @@ func TestReconfiguringTheIssuerForgetsEveryone(t *testing.T) {
 	if w := postConfigure(t, s, `{"idp_issuer":"https://other.example"}`); w.Code != http.StatusOK {
 		t.Fatal(w.Body)
 	}
-	if _, err := s.credStore().Get(context.Background(), "holder-1"); err == nil {
+	if _, err := s.credStore().Get(context.Background(), "holder-1", ""); err == nil {
 		t.Fatal("a credential approved under the old issuer survived the new one")
 	}
-	if _, err := s.grantStore().Find(context.Background(), "holder-1", "app:"+testApp); err == nil {
+	if len(s.grantStore().ForApp(context.Background(), "holder-1", "app:"+testApp)) != 0 {
 		t.Fatal("a capability approved under the old issuer survived the new one")
 	}
 	if !drv.closed {
@@ -147,15 +147,15 @@ func TestReconfiguringTheIssuerForgetsEveryone(t *testing.T) {
 func TestCloseForgetsEverything(t *testing.T) {
 	drv := &fakeDriver{}
 	s := New(store.NewMemory(), grant.NewMemory(), true)
-	s.conns["holder-1"] = &conn{drv: drv, used: time.Now()}
-	_ = s.credStore().Put(context.Background(), "holder-1", store.Account{User: "me@example.org", Secret: "pw"})
+	s.conns[poolKey("holder-1", "me@example.org")] = &conn{drv: drv, used: time.Now()}
+	_ = s.credStore().Put(context.Background(), "holder-1", "me@example.org", store.Account{User: "me@example.org", Secret: "pw"})
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if !drv.closed {
 		t.Fatal("Close left a mailbox connection open")
 	}
-	if _, err := s.credStore().Get(context.Background(), "holder-1"); err == nil {
+	if _, err := s.credStore().Get(context.Background(), "holder-1", ""); err == nil {
 		t.Fatal("Close left a credential behind")
 	}
 }

@@ -91,6 +91,10 @@ func (m *Manifest) AgentTools() ([]Tool, error) {
 			// nothing.
 			schema = emptyArgs
 		}
+		schema, err := withAccount(schema)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: %w", t.Name, err)
+		}
 		out = append(out, Tool{Name: t.Name, Description: t.Description, InputSchema: schema})
 	}
 	if len(out) == 0 {
@@ -100,6 +104,38 @@ func (m *Manifest) AgentTools() ([]Tool, error) {
 		return nil, fmt.Errorf("the embedded manifest describes no agent tools")
 	}
 	return out, nil
+}
+
+// AccountArgument is the optional argument the shell adds to every tool it
+// serves: which of the user's connected accounts a call acts on. It is the
+// shell's, not any one tool's (the shell resolves it before a tool runs, see
+// connector.Tool), which is why the manifests do not carry it.
+var AccountArgument = map[string]any{
+	"type": "string",
+	"description": "Which of the user's connected accounts to use, by its address. Needed only when more than one " +
+		"is connected; the account tool lists them.",
+}
+
+// withAccount adds AccountArgument to one tool's input schema, unless the
+// tool already declares an "account" of its own.
+func withAccount(schema json.RawMessage) (json.RawMessage, error) {
+	var obj map[string]any
+	if err := json.Unmarshal(schema, &obj); err != nil {
+		return nil, fmt.Errorf("input schema is not a JSON object: %w", err)
+	}
+	props, _ := obj["properties"].(map[string]any)
+	if props == nil {
+		props = map[string]any{}
+	}
+	if _, own := props["account"]; own {
+		return schema, nil
+	}
+	props["account"] = AccountArgument
+	obj["properties"] = props
+	if _, ok := obj["type"]; !ok {
+		obj["type"] = "object"
+	}
+	return json.Marshal(obj)
 }
 
 // Endpoints returns the endpoint of every agent tool in the manifest, so a

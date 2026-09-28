@@ -218,13 +218,13 @@ func idTokenAddress(idToken string) (string, error) {
 var errTokenRefused = errors.New("the provider no longer accepts the saved sign-in for this mailbox; ask the user, then call request_access for their " +
 	mail.Kind + " resource with ask_again true so they can sign in again on their device")
 
-// tokenSource returns a bearer for the subject's mailbox, refreshing it
+// tokenSource returns a bearer for one of the subject's mailboxes, refreshing it
 // from the kept refresh token when it is about to expire. The refreshed
 // tokens go back into memory, the newest refresh token with them; the
 // refresh token itself stays what the wallet keeps.
-func (s *Server) tokenSource(sub string) func(context.Context) (string, error) {
+func (s *Server) tokenSource(sub, account string) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		acct, err := s.credStore().Get(ctx, sub)
+		acct, err := s.credStore().Get(ctx, sub, account)
 		if err != nil {
 			return "", err
 		}
@@ -242,7 +242,7 @@ func (s *Server) tokenSource(sub string) func(context.Context) (string, error) {
 		if t.RefreshToken != "" {
 			acct.RefreshToken = t.RefreshToken
 		}
-		_ = s.credStore().Put(ctx, sub, acct)
+		_ = s.credStore().Put(ctx, sub, account, acct)
 		return t.AccessToken, nil
 	}
 }

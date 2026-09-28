@@ -14,22 +14,29 @@ import (
 
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/store"
+	"github.com/Privasys/connectors/sdk/credential"
 	"github.com/Privasys/connectors/sdk/grant"
 )
 
 // fakeStore has one linked account, for one subject.
 type fakeStore struct{ subs map[string]store.Account }
 
-func (f fakeStore) Get(_ context.Context, sub string) (store.Account, error) {
+func (f fakeStore) Get(_ context.Context, sub, account string) (store.Account, error) {
 	a, ok := f.subs[sub]
-	if !ok {
+	if !ok || (account != "" && credential.Account(a.User) != account) {
 		return store.Account{}, store.ErrNoAccount
 	}
 	return a, nil
 }
-func (f fakeStore) Put(context.Context, string, store.Account) error { return nil }
-func (f fakeStore) Delete(context.Context, string) error             { return nil }
-func (f fakeStore) Close() error                                     { return nil }
+func (f fakeStore) Put(context.Context, string, string, store.Account) error { return nil }
+func (f fakeStore) Delete(context.Context, string, string) error             { return nil }
+func (f fakeStore) Accounts(_ context.Context, sub string) []string {
+	if a, ok := f.subs[sub]; ok {
+		return []string{credential.Account(a.User)}
+	}
+	return nil
+}
+func (f fakeStore) Close() error { return nil }
 
 // fakeDriver records what it was asked to do.
 type fakeDriver struct {
@@ -86,7 +93,7 @@ func newServer(t *testing.T, requireGrant bool) (*Server, *fakeDriver) {
 	s := New(
 		fakeStore{subs: map[string]store.Account{"user-1": {Provider: "imap", User: "u@example.com", Secret: "super-secret-app-password"}}},
 		grant.NewMemory(), requireGrant)
-	s.conns["user-1"] = &conn{drv: drv, used: time.Now()}
+	s.conns[poolKey("user-1", "u@example.com")] = &conn{drv: drv, used: time.Now()}
 	return s, drv
 }
 

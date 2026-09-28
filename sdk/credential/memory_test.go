@@ -6,6 +6,7 @@ package credential
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -15,69 +16,94 @@ type account struct {
 	Secret string
 }
 
-func TestMemoryKeepsOneCredentialPerSubject(t *testing.T) {
+func TestMemoryKeepsOneCredentialPerAccount(t *testing.T) {
 	m := NewMemory[account]()
 	ctx := context.Background()
 
-	if _, err := m.Get(ctx, "user-1"); !errors.Is(err, ErrNone) {
+	if _, err := m.Get(ctx, "user-1", ""); !errors.Is(err, ErrNone) {
 		t.Fatalf("an unknown subject is ErrNone, got %v", err)
 	}
-	if err := m.Put(ctx, "user-1", account{User: "a@example.com", Secret: "pw-1"}); err != nil {
-		t.Fatal(err)
+	_ = m.Put(ctx, "user-1", "A@Example.com", account{User: "a@example.com", Secret: "pw-1"})
+	_ = m.Put(ctx, "user-2", "b@example.com", account{User: "b@example.com", Secret: "pw-2"})
+
+	// One account: named or not, it is the one.
+	for _, name := range []string{"", "a@example.com", " A@EXAMPLE.COM "} {
+		if a, err := m.Get(ctx, "user-1", name); err != nil || a.Secret != "pw-1" {
+			t.Fatalf("Get(%q) = %+v, %v", name, a, err)
+		}
 	}
-	if err := m.Put(ctx, "user-2", account{User: "b@example.com", Secret: "pw-2"}); err != nil {
-		t.Fatal(err)
+	// Connecting the same account again replaces it.
+	_ = m.Put(ctx, "user-1", "a@example.com", account{User: "a@example.com", Secret: "pw-3"})
+	if a, _ := m.Get(ctx, "user-1", "a@example.com"); a.Secret != "pw-3" {
+		t.Fatalf("a second Put of the same account should replace, got %+v", a)
 	}
-	a, err := m.Get(ctx, "user-1")
-	if err != nil || a.User != "a@example.com" || a.Secret != "pw-1" {
-		t.Fatalf("user-1 came back as %+v, %v", a, err)
-	}
-	// Connecting again replaces: there is one credential per holder here.
-	_ = m.Put(ctx, "user-1", account{User: "c@example.com", Secret: "pw-3"})
-	if a, _ := m.Get(ctx, "user-1"); a.User != "c@example.com" {
-		t.Fatalf("a second Put should replace, got %+v", a)
-	}
-	if a, _ := m.Get(ctx, "user-2"); a.User != "b@example.com" {
+	if a, _ := m.Get(ctx, "user-2", ""); a.User != "b@example.com" {
 		t.Fatalf("another subject was touched: %+v", a)
 	}
 }
 
-func TestMemoryDeleteForgetsOnlyThatSubject(t *testing.T) {
+// Several accounts are several credentials, and "" never picks one of them.
+func TestMemorySeveralAccountsAreNeverGuessed(t *testing.T) {
 	m := NewMemory[account]()
 	ctx := context.Background()
-	_ = m.Put(ctx, "user-1", account{User: "a@example.com"})
-	_ = m.Put(ctx, "user-2", account{User: "b@example.com"})
+	_ = m.Put(ctx, "user-1", "work@corp.example", account{User: "work@corp.example"})
+	_ = m.Put(ctx, "user-1", "me@home.example", account{User: "me@home.example"})
 
-	if err := m.Delete(ctx, "user-1"); err != nil {
-		t.Fatal(err)
+	if _, err := m.Get(ctx, "user-1", ""); !errors.Is(err, ErrAmbiguous) {
+		t.Fatalf("two accounts and none named must be ErrAmbiguous, got %v", err)
 	}
-	if _, err := m.Get(ctx, "user-1"); !errors.Is(err, ErrNone) {
-		t.Fatalf("deleted subject still present: %v", err)
+	if a, err := m.Get(ctx, "user-1", "work@corp.example"); err != nil || a.User != "work@corp.example" {
+		t.Fatalf("named account: %+v %v", a, err)
 	}
-	if _, err := m.Get(ctx, "user-2"); err != nil {
-		t.Fatalf("the other subject went with it: %v", err)
+	if _, err := m.Get(ctx, "user-1", "other@x.example"); !errors.Is(err, ErrNone) {
+		t.Fatalf("an account not connected is ErrNone, got %v", err)
 	}
-	// Deleting what is not there is not an error: the outcome is the same.
-	if err := m.Delete(ctx, "nobody"); err != nil {
-		t.Fatalf("delete of an unknown subject: %v", err)
+	if got := m.Accounts(ctx, "user-1"); !reflect.DeepEqual(got, []string{"me@home.example", "work@corp.example"}) {
+		t.Fatalf("Accounts = %v", got)
 	}
 }
 
-// A fresh store is what a restart leaves: nothing. The design accepts that and
-// the test pins it, so nobody adds a file behind it without noticing. The
-// store stays usable after Close, because a reconfiguration forgets everyone
-// through it and keeps serving.
-func TestMemoryCloseForgetsEverythingAndStaysUsable(t *testing.T) {
+func TestMemoryDeleteForgetsOnlyThatAccount(t *testing.T) {
 	m := NewMemory[account]()
 	ctx := context.Background()
-	_ = m.Put(ctx, "user-1", account{User: "a@example.com", Secret: "pw"})
+	_ = m.Put(ctx, "user-1", "a@example.com", account{User: "a@example.com"})
+	_ = m.Put(ctx, "user-1", "c@example.com", account{User: "c@example.com"})
+	_ = m.Put(ctx, "user-2", "b@example.com", account{User: "b@example.com"})
+
+	if err := m.Delete(ctx, "user-1", "a@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Get(ctx, "user-1", "a@example.com"); !errors.Is(err, ErrNone) {
+		t.Fatalf("deleted account still present: %v", err)
+	}
+	if a, err := m.Get(ctx, "user-1", ""); err != nil || a.User != "c@example.com" {
+		t.Fatalf("the other account of the same holder went with it: %+v %v", a, err)
+	}
+	if _, err := m.Get(ctx, "user-2", ""); err != nil {
+		t.Fatalf("the other subject went with it: %v", err)
+	}
+	// Deleting what is not there is not an error: the outcome is the same.
+	if err := m.Delete(ctx, "user-3", "x@example.com"); err != nil {
+		t.Fatalf("deleting an absent account: %v", err)
+	}
+	_ = m.Delete(ctx, "user-1", "c@example.com")
+	if len(m.Accounts(ctx, "user-1")) != 0 {
+		t.Fatal("the last account deleted leaves the holder with none")
+	}
+}
+
+func TestMemoryCloseForgetsEveryone(t *testing.T) {
+	m := NewMemory[account]()
+	ctx := context.Background()
+	_ = m.Put(ctx, "user-1", "a@example.com", account{User: "a@example.com"})
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Get(ctx, "user-1"); !errors.Is(err, ErrNone) {
-		t.Fatalf("a credential survived Close: %v", err)
+	if _, err := m.Get(ctx, "user-1", ""); !errors.Is(err, ErrNone) {
+		t.Fatalf("Close left a credential behind: %v", err)
 	}
-	if err := m.Put(ctx, "user-1", account{User: "a@example.com"}); err != nil {
-		t.Fatalf("the store must stay usable after Close: %v", err)
+	_ = m.Put(ctx, "user-1", "a@example.com", account{User: "a@example.com"})
+	if _, err := m.Get(ctx, "user-1", ""); err != nil {
+		t.Fatal("the store must stay usable after Close")
 	}
 }

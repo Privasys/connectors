@@ -36,6 +36,7 @@ import (
 	"github.com/Privasys/connectors/sdk/caller"
 	"github.com/Privasys/connectors/sdk/configure"
 	"github.com/Privasys/connectors/sdk/connector"
+	"github.com/Privasys/connectors/sdk/credential"
 	"github.com/Privasys/connectors/sdk/feed"
 	"github.com/Privasys/connectors/sdk/grant"
 	"github.com/Privasys/connectors/sdk/holder"
@@ -127,6 +128,8 @@ func New(s store.Store, g grant.Store, requireGrant bool) *Server {
 		RequireGrant: requireGrant,
 		Setup:        &setup{s: srv},
 		Label:        func(a store.Account) string { return a.User },
+		Describe:     describe,
+		Category:     "Mail",
 		Manifest:     manifest.Manifest(),
 		// A pooled IMAP session is the credential in use, and one that
 		// outlived the credential would keep reading a mailbox the holder
@@ -174,8 +177,25 @@ func (s *Server) configured() bool { return s.svc.Configured() }
 // authorise is the shell's two-question check, kept callable here for the
 // tests that read its sentences.
 func (s *Server) authorise(r *http.Request, sub string, need grant.Permission) error {
-	return s.svc.Authorise(r, sub, need)
+	return s.svc.Authorise(r, sub, "", need)
 }
+
+// describe says which product a connected mailbox is, for the holder's
+// wallet to group by: a Google or Microsoft sign-in is Gmail or Outlook, and
+// a mailbox reached directly is email at its own domain.
+func describe(a store.Account) connector.Description {
+	switch a.Provider {
+	case store.ProviderGoogle:
+		return connector.Description{ProviderID: "google", ProviderName: "Google", Product: "Gmail"}
+	case store.ProviderMicrosoft:
+		return connector.Description{ProviderID: "microsoft", ProviderName: "Microsoft", Product: "Outlook"}
+	}
+	domain := provider.Domain(a.User)
+	return connector.Description{ProviderID: domain, ProviderName: domain, Product: "Email"}
+}
+
+// poolKey is one connection pool entry: one holder's one account.
+func poolKey(sub, account string) string { return sub + "\x00" + credential.Account(account) }
 
 // Close forgets every credential and closes every cached mailbox connection.
 func (s *Server) Close() error { return s.svc.Close() }
@@ -202,16 +222,17 @@ func (s *Server) reapIdle() {
 // dropConn closes and forgets both of a subject's mailbox connections: the
 // tools' and the feed's. Called when the credential they were opened with
 // is replaced or forgotten.
-func (s *Server) dropConn(sub string) {
+func (s *Server) dropConn(sub, account string) {
 	// Forgotten under the lock, closed outside it: a close can take seconds
 	// (a LOGOUT to the provider), and every other holder's calls wait on
-	// this lock.
+	// this lock. One account's connections: the holder's others stay open.
+	key := poolKey(sub, account)
 	var gone []*conn
 	s.mu.Lock()
 	for _, pool := range []map[string]*conn{s.conns, s.feeds} {
-		if c, ok := pool[sub]; ok {
+		if c, ok := pool[key]; ok {
 			gone = append(gone, c)
-			delete(pool, sub)
+			delete(pool, key)
 		}
 	}
 	s.mu.Unlock()
@@ -249,41 +270,43 @@ func (s *Server) feedDriverFor(ctx context.Context, sub string) (mail.Driver, er
 }
 
 func (s *Server) driverIn(ctx context.Context, sub string, pool map[string]*conn) (mail.Driver, error) {
+	account := connector.AccountOf(ctx)
+	key := poolKey(sub, account)
 	s.mu.Lock()
-	if c, ok := pool[sub]; ok {
+	if c, ok := pool[key]; ok {
 		c.used = time.Now()
 		s.mu.Unlock()
 		return c.drv, nil
 	}
 	s.mu.Unlock()
 
-	acct, err := s.credStore().Get(ctx, sub)
+	acct, err := s.credStore().Get(ctx, sub, account)
 	if err != nil {
 		return nil, err
 	}
-	drv, err := s.open(ctx, s.driverConfig(sub, acct))
+	drv, err := s.open(ctx, s.driverConfig(sub, account, acct))
 	if err != nil {
 		return nil, err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c, ok := pool[sub]; ok { // lost a race; keep the winner
+	if c, ok := pool[key]; ok { // lost a race; keep the winner
 		_ = drv.Close()
 		c.used = time.Now()
 		return c.drv, nil
 	}
-	pool[sub] = &conn{drv: drv, used: time.Now()}
+	pool[key] = &conn{drv: drv, used: time.Now()}
 	return drv, nil
 }
 
 // driverConfig is how a mailbox is dialled: an app password with LOGIN, or
 // an access token over XOAUTH2, minted from the kept refresh token as
 // needed.
-func (s *Server) driverConfig(sub string, acct store.Account) imapdrv.Config {
+func (s *Server) driverConfig(sub, account string, acct store.Account) imapdrv.Config {
 	cfg := imapdrv.Config{Host: acct.Host, User: acct.User, OwnDomains: acct.OwnDomains}
 	if acct.SignedIn() {
-		cfg.Token = s.tokenSource(sub)
+		cfg.Token = s.tokenSource(sub, account)
 	} else {
 		cfg.Password = acct.Secret
 	}
@@ -304,7 +327,7 @@ func (s *Server) Routes() *http.ServeMux {
 	s.tool(m, "/tools/get_thread", grant.Read, s.getThread)
 	s.tool(m, "/tools/search", grant.Read, s.search)
 	s.tool(m, "/tools/list_sent", grant.Read, s.listSent)
-	s.tool(m, "/tools/account", grant.Read, s.account)
+	s.svc.ToolOverAccounts(m, "/tools/account", grant.Read, s.account)
 	s.tool(m, "/tools/set_labels", grant.Write, s.setLabels)
 	s.tool(m, "/tools/mark_read", grant.Write, s.markRead)
 	s.tool(m, "/tools/create_draft", grant.Write, s.createDraft)
@@ -562,10 +585,20 @@ func (s *Server) changes(ctx context.Context, sub string, _ mail.Driver, body js
 	return map[string]any{"changes": changes, "cursor": cursor}, nil
 }
 
-func (s *Server) account(ctx context.Context, sub string, _ mail.Driver, _ json.RawMessage) (any, error) {
-	a, err := s.credStore().Get(ctx, sub)
-	if err != nil {
-		return nil, err
+// account lists the mailboxes this assistant may use, one entry each: the
+// agent names one with "account" in any other tool when there are several.
+func (s *Server) account(ctx context.Context, sub string, _ json.RawMessage) (any, error) {
+	out := []map[string]any{}
+	for _, name := range connector.AccountsOf(ctx) {
+		a, err := s.credStore().Get(ctx, sub, name)
+		if err != nil {
+			continue // forgotten since the shell looked: not listed
+		}
+		d := describe(a)
+		out = append(out, map[string]any{
+			"account": name, "provider": d.ProviderName, "product": d.Product,
+			"host": a.Host, "own_domains": a.OwnDomains,
+		})
 	}
-	return a.Redacted(), nil
+	return map[string]any{"accounts": out}, nil
 }

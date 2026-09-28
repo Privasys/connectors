@@ -113,7 +113,7 @@ func TestMintFindRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	found, err := m.Find(ctx, "user-1", subject)
+	found, err := m.Find(ctx, "user-1", subject, "")
 	if err != nil || found.ID != g.ID {
 		t.Fatalf("Find after Mint: %v %+v", err, found)
 	}
@@ -122,34 +122,34 @@ func TestMintFindRevoke(t *testing.T) {
 	}
 
 	// Another holder must not see it. This is the whole point of the store.
-	if _, err := m.Find(ctx, "user-2", subject); !errors.Is(err, ErrNoGrant) {
+	if _, err := m.Find(ctx, "user-2", subject, ""); !errors.Is(err, ErrNoGrant) {
 		t.Errorf("another user found the grant: %v", err)
 	}
 	// Another app must not use it.
 	other, _ := NormaliseSubject("00000000000000000000000000000001")
-	if _, err := m.Find(ctx, "user-1", other); !errors.Is(err, ErrNoGrant) {
+	if _, err := m.Find(ctx, "user-1", other, ""); !errors.Is(err, ErrNoGrant) {
 		t.Errorf("another app found the grant: %v", err)
 	}
 
-	if err := m.Revoke(ctx, "user-1", g.ID); err != nil {
+	if _, err := m.Revoke(ctx, "user-1", g.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Find(ctx, "user-1", subject); !errors.Is(err, ErrNoGrant) {
+	if _, err := m.Find(ctx, "user-1", subject, ""); !errors.Is(err, ErrNoGrant) {
 		t.Errorf("revoke did not remove access: %v", err)
 	}
-	if err := m.Revoke(ctx, "user-1", g.ID); !errors.Is(err, ErrGone) {
+	if _, err := m.Revoke(ctx, "user-1", g.ID); !errors.Is(err, ErrGone) {
 		t.Errorf("revoking twice is told apart from revoking nothing (a wallet that retried), got %v", err)
 	}
 	// Another holder revoking that id is refused as though it never existed:
 	// whether it exists is not theirs to learn.
-	if err := m.Revoke(ctx, "user-2", g.ID); !errors.Is(err, ErrNoGrant) {
+	if _, err := m.Revoke(ctx, "user-2", g.ID); !errors.Is(err, ErrNoGrant) {
 		t.Errorf("another holder learned the id was real: %v", err)
 	}
 	// Close forgets grants and the memory of revokes alike.
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Revoke(ctx, "user-1", g.ID); !errors.Is(err, ErrNoGrant) {
+	if _, err := m.Revoke(ctx, "user-1", g.ID); !errors.Is(err, ErrNoGrant) {
 		t.Errorf("a revoked id survived Close: %v", err)
 	}
 }
@@ -164,7 +164,7 @@ func TestExpiredGrantIsNotUsable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Find(ctx, "user-1", subject); !errors.Is(err, ErrExpired) {
+	if _, err := m.Find(ctx, "user-1", subject, ""); !errors.Is(err, ErrExpired) {
 		t.Errorf("an expired grant should be refused as expired, got %v", err)
 	}
 }
@@ -219,17 +219,56 @@ func TestRevokedIsRememberedPerAppUntilApprovedAgain(t *testing.T) {
 	}
 	a := mint("app-a")
 	mint("app-b")
-	if m.Revoked(ctx, "user-1", "app-a") {
+	if m.Revoked(ctx, "user-1", "app-a", "") {
 		t.Fatal("nothing was revoked yet")
 	}
-	if err := m.Revoke(ctx, "user-1", a.ID); err != nil {
+	if _, err := m.Revoke(ctx, "user-1", a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !m.Revoked(ctx, "user-1", "app-a") || m.Revoked(ctx, "user-1", "app-b") || m.Revoked(ctx, "user-2", "app-a") {
+	if !m.Revoked(ctx, "user-1", "app-a", "") || m.Revoked(ctx, "user-1", "app-b", "") || m.Revoked(ctx, "user-2", "app-a", "") {
 		t.Fatal("a revoke is this holder's, for this app only")
 	}
 	mint("app-a")
-	if m.Revoked(ctx, "user-1", "app-a") {
+	if m.Revoked(ctx, "user-1", "app-a", "") {
 		t.Fatal("approving again ends the revoke")
+	}
+}
+
+// Two accounts of one holder are two grants for the same app: approving the
+// second does not replace the first, and revoking one leaves the other.
+func TestOneGrantPerAppAndAccount(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemory()
+	mint := func(account string) Grant {
+		g, err := m.Mint(ctx, "user-1", Grant{Subject: "app-a", Account: account, Permissions: []Permission{Read}, ExpiresAt: time.Now().Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	work := mint("Work@Corp.example")
+	mint("me@home.example")
+	if got := m.ForApp(ctx, "user-1", "app-a"); len(got) != 2 || got[0].Account != "me@home.example" || got[1].Account != "work@corp.example" {
+		t.Fatalf("ForApp = %+v", got)
+	}
+	again := mint("work@corp.example")
+	if len(m.ForApp(ctx, "user-1", "app-a")) != 2 || again.ID == work.ID {
+		t.Fatal("re-approving an account replaces its grant and only that one")
+	}
+	if _, err := m.Find(ctx, "user-1", "app-a", "WORK@corp.example"); err != nil {
+		t.Fatalf("Find by account, whatever its case: %v", err)
+	}
+	gone, err := m.Revoke(ctx, "user-1", again.ID)
+	if err != nil || gone.Account != "work@corp.example" {
+		t.Fatalf("Revoke returns the grant it ended: %+v %v", gone, err)
+	}
+	if !m.Revoked(ctx, "user-1", "app-a", "work@corp.example") || m.Revoked(ctx, "user-1", "app-a", "me@home.example") {
+		t.Fatal("a revoke is for that account only")
+	}
+	if !m.Revoked(ctx, "user-1", "app-a", "") {
+		t.Fatal("\"\" asks whether any account of the app was revoked")
+	}
+	if left := m.ForApp(ctx, "user-1", "app-a"); len(left) != 1 || left[0].Account != "me@home.example" {
+		t.Fatalf("the other account's grant stays: %+v", left)
 	}
 }

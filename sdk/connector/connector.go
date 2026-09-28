@@ -94,12 +94,16 @@ type Setup interface {
 	Question(r *http.Request, answers map[string]any) map[string]any
 
 	// Connect proves the answers against the provider, keeps the credential
-	// in memory for sub, and returns what the wallet should keep for this
-	// service and send back with the next mint (nil when there is nothing:
-	// the holder's own answers are already on their device). An
-	// *ElicitError asks one more question; an *Error carries its status (a
-	// 502 for a provider that refused the details); anything else is a 502.
-	Connect(r *http.Request, sub string, answers map[string]any) (keep map[string]any, err error)
+	// in memory for sub under the account it connected, and returns that
+	// account (credential.Account of its address) with what the wallet
+	// should keep for this service and send back with the next mint (nil
+	// when there is nothing: the holder's own answers are already on their
+	// device). An address already connected here, answered alone, is that
+	// account, with nothing to prove again: it is how a holder with several
+	// accounts says which one another app may use. An *ElicitError asks one
+	// more question; an *Error carries its status (a 502 for a provider that
+	// refused the details); anything else is a 502.
+	Connect(r *http.Request, sub string, answers map[string]any) (account string, keep map[string]any, err error)
 }
 
 // Gate is what the shell needs from the configure-then-freeze state. Leave
@@ -139,7 +143,14 @@ type Options[T any] struct {
 	Setup Setup
 	// Label names what a holder connected, for the mint's service_result
 	// and the capability list's resource_label: the address, never a secret.
+	// credential.Account of it is the account's key.
 	Label func(cred T) string
+	// Describe says who hosts a connected account and which of their
+	// products it is (Description), for the wallet to group by. Category is
+	// what the connector's kind is to a person: "Mail", "Calendar", "Files",
+	// "Meetings".
+	Describe func(cred T) Description
+	Category string
 
 	// Prerequisites, when set, lists the approvals this service needs
 	// granted BEFORE its own capability can be minted, for the wallet to
@@ -156,10 +167,10 @@ type Options[T any] struct {
 	// takes none.
 	Config Gate
 
-	// OnForget is told when a holder's credential has been dropped, so the
-	// connector closes whatever it opened with it (a pooled session is the
-	// credential in use). OnForgetAll is the same for everyone at once.
-	OnForget    func(sub string)
+	// OnForget is told when one of a holder's accounts has been dropped, so
+	// the connector closes whatever it opened with it (a pooled session is
+	// the credential in use). OnForgetAll is the same for everyone at once.
+	OnForget    func(sub, account string)
 	OnForgetAll func()
 }
 
@@ -322,9 +333,9 @@ func (s *Service[T]) Mount(m *http.ServeMux) {
 	}
 }
 
-// Handler is one tool: it gets the acting subject, whose credential is known
-// to be in memory and whose approval covers the call, and returns something
-// JSON-encodable.
+// Handler is one tool: it gets the acting subject, whose credential for the
+// account AccountOf(ctx) is known to be in memory and whose approval covers
+// the call, and returns something JSON-encodable.
 type Handler func(ctx context.Context, sub string, body json.RawMessage) (any, error)
 
 // Tool registers one tool at the connector's path and at the agent's, from
@@ -333,12 +344,27 @@ type Handler func(ctx context.Context, sub string, body json.RawMessage) (any, e
 // equivalent code. A second copy of those checks is a second place for them
 // to be relaxed.
 //
-// The order is the point. The credential BEFORE the capability: after a
-// restart both are gone, and what the agent must do then is ask the holder's
-// device afresh (ask_again), which is a different instruction from "ask the
-// user to approve", because a plain request would find the device's record
-// still saying approved and change nothing.
+// The order is the point. The account is resolved first (resolveAccount),
+// and the refusals it can give keep their meanings: after a restart the
+// credentials and the capabilities are gone together, and what the agent must
+// do then is ask the holder's device afresh (ask_again), which is a different
+// instruction from "ask the user to approve", because a plain request would
+// find the device's record still saying approved and change nothing; after a
+// revoke it must not ask at all; with several accounts and none named it
+// must say which.
 func (s *Service[T]) Tool(m *http.ServeMux, path string, need grant.Permission, h Handler) {
+	s.tool(m, path, need, h, false)
+}
+
+// ToolOverAccounts registers a tool that covers every account the app may
+// use rather than one: the account tool, which says what is connected. The
+// same checks as Tool, and the same refusals when there is no account at all;
+// the handler reads the accounts with AccountsOf and names none of its own.
+func (s *Service[T]) ToolOverAccounts(m *http.ServeMux, path string, need grant.Permission, h Handler) {
+	s.tool(m, path, need, h, true)
+}
+
+func (s *Service[T]) tool(m *http.ServeMux, path string, need grant.Permission, h Handler, overAccounts bool) {
 	call := func(w http.ResponseWriter, r *http.Request) {
 		sub := caller.ActingUser(r)
 		if sub == "" {
@@ -352,53 +378,73 @@ func (s *Service[T]) Tool(m *http.ServeMux, path string, need grant.Permission, 
 			web.WriteErr(w, http.StatusServiceUnavailable, configure.ErrNotConfigured.Error())
 			return
 		}
-		if _, err := s.Credentials().Get(r.Context(), sub); err != nil {
-			if errors.Is(err, credential.ErrNone) {
-				// A revoke drops the credential too, so "not in memory" is
-				// ambiguous: a restart, or the holder saying no. The grant
-				// store knows which, and the two answers are opposites.
-				if s.Grants().Revoked(r.Context(), sub, caller.App(r)) {
-					s.RevokedRefusal(w)
-					return
-				}
-				s.CredentialNeeded(w)
-				return
-			}
-			web.WriteErr(w, http.StatusInternalServerError, s.recordError(err))
-			return
-		}
-		if err := s.Authorise(r, sub, need); err != nil {
-			if errors.Is(err, ErrRevoked) {
-				s.RevokedRefusal(w)
-				return
-			}
-			web.WriteErr(w, http.StatusForbidden, err.Error())
-			return
-		}
 		body, err := web.ReadLimited(r, 1<<20)
 		if err != nil {
 			web.WriteErr(w, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
-		out, err := h(r.Context(), sub, body)
-		if err != nil {
-			var typed *Error
-			switch {
-			case errors.Is(err, credential.ErrNone):
-				// Forgotten between the check above and here, or by a
-				// handler that opens its own connection: the same answer.
-				s.CredentialNeeded(w)
-			case errors.As(err, &typed):
-				web.WriteErr(w, typed.Status, typed.Message)
-			default:
-				web.WriteErr(w, http.StatusBadGateway, err.Error())
+		if overAccounts {
+			if accounts := s.usableAccounts(r, sub); len(accounts) > 0 {
+				out, err := h(context.WithValue(r.Context(), accountsCtx{}, accounts), sub, body)
+				if err != nil {
+					s.handlerError(w, err, "")
+					return
+				}
+				web.WriteJSON(w, http.StatusOK, out)
+				return
 			}
+			// None at all: the same refusal a one-account tool gives.
+		}
+		// Which of the holder's accounts, before anything is opened. A revoke
+		// drops the credential too, so "not in memory" is ambiguous: a
+		// restart, or the holder saying no. resolveAccount asks the grant
+		// store which, because the two answers are opposites.
+		account, refuse := s.resolveAccount(r, sub, requestedAccount(body))
+		if refuse != nil {
+			refuse(w)
+			return
+		}
+		if _, err := s.Credentials().Get(r.Context(), sub, account); err != nil {
+			if errors.Is(err, credential.ErrNone) {
+				s.CredentialNeeded(w, account)
+				return
+			}
+			web.WriteErr(w, http.StatusInternalServerError, s.recordError(err))
+			return
+		}
+		if err := s.Authorise(r, sub, account, need); err != nil {
+			if errors.Is(err, ErrRevoked) {
+				s.RevokedRefusal(w, account)
+				return
+			}
+			web.WriteErr(w, http.StatusForbidden, err.Error())
+			return
+		}
+		out, err := h(WithAccount(r.Context(), account), sub, body)
+		if err != nil {
+			s.handlerError(w, err, account)
 			return
 		}
 		web.WriteJSON(w, http.StatusOK, out)
 	}
 	m.HandleFunc("POST "+path, call)
 	m.HandleFunc("POST "+mcp.AgentPath(path), call)
+}
+
+// handlerError answers a tool handler's error: a credential forgotten
+// between the checks and the handler (or by a handler that opens its own
+// connection) is the same refusal as before the handler; an *Error carries its
+// status; anything else is the provider's fault until proven otherwise.
+func (s *Service[T]) handlerError(w http.ResponseWriter, err error, account string) {
+	var typed *Error
+	switch {
+	case errors.Is(err, credential.ErrNone):
+		s.CredentialNeeded(w, account)
+	case errors.As(err, &typed):
+		web.WriteErr(w, typed.Status, typed.Message)
+	default:
+		web.WriteErr(w, http.StatusBadGateway, err.Error())
+	}
 }
 
 func (s *Service[T]) recordError(err error) string {

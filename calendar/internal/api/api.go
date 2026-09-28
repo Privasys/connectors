@@ -39,6 +39,7 @@ import (
 	"github.com/Privasys/connectors/calendar/internal/store"
 	"github.com/Privasys/connectors/sdk/configure"
 	"github.com/Privasys/connectors/sdk/connector"
+	"github.com/Privasys/connectors/sdk/credential"
 	"github.com/Privasys/connectors/sdk/feed"
 	"github.com/Privasys/connectors/sdk/grant"
 	"github.com/Privasys/connectors/sdk/holder"
@@ -156,6 +157,8 @@ func New(s store.Store, g grant.Store, requireGrant bool) *Server {
 		RequireGrant: requireGrant,
 		Setup:        &setup{s: srv},
 		Label:        func(a store.Account) string { return a.User },
+		Describe:     describe,
+		Category:     "Calendar",
 		Manifest:     manifest.Manifest(),
 		OnForget:     srv.dropConn,
 		OnForgetAll:  srv.closeAll,
@@ -210,12 +213,16 @@ func (s *Server) reapIdle() {
 	}
 }
 
-func (s *Server) dropConn(sub string) {
+// poolKey is one connection pool entry: one holder's one account.
+func poolKey(sub, account string) string { return sub + "\x00" + credential.Account(account) }
+
+func (s *Server) dropConn(sub, account string) {
+	key := poolKey(sub, account)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c, ok := s.conns[sub]; ok {
+	if c, ok := s.conns[key]; ok {
 		_ = c.drv.Close()
-		delete(s.conns, sub)
+		delete(s.conns, key)
 	}
 }
 
@@ -232,15 +239,17 @@ func (s *Server) closeAll() {
 // stateless HTTP, so the change feed shares them: a held feed call does not
 // delay a run's other calls the way a parked IMAP connection did.
 func (s *Server) driverFor(ctx context.Context, sub string) (cal.Driver, error) {
+	account := connector.AccountOf(ctx)
+	key := poolKey(sub, account)
 	s.mu.Lock()
-	if c, ok := s.conns[sub]; ok {
+	if c, ok := s.conns[key]; ok {
 		c.used = time.Now()
 		s.mu.Unlock()
 		return c.drv, nil
 	}
 	s.mu.Unlock()
 
-	acct, err := s.credStore().Get(ctx, sub)
+	acct, err := s.credStore().Get(ctx, sub, account)
 	if err != nil {
 		return nil, err
 	}
@@ -251,12 +260,12 @@ func (s *Server) driverFor(ctx context.Context, sub string) (cal.Driver, error) 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c, ok := s.conns[sub]; ok { // lost a race; keep the winner
+	if c, ok := s.conns[key]; ok { // lost a race; keep the winner
 		_ = drv.Close()
 		c.used = time.Now()
 		return c.drv, nil
 	}
-	s.conns[sub] = &conn{drv: drv, used: time.Now()}
+	s.conns[key] = &conn{drv: drv, used: time.Now()}
 	return drv, nil
 }
 
@@ -265,11 +274,11 @@ func (s *Server) driverFor(ctx context.Context, sub string) (cal.Driver, error) 
 // server with the app password.
 func (s *Server) openAccount(ctx context.Context, sub string, acct store.Account) (cal.Driver, error) {
 	if acct.Provider == store.ProviderMicrosoft {
-		return s.openGraph(ctx, graphdrv.Config{HTTP: s.http, Token: s.tokenSource(sub)})
+		return s.openGraph(ctx, graphdrv.Config{HTTP: s.http, Token: s.tokenSource(sub, acct.User)})
 	}
 	cfg := caldavdrv.Config{Endpoint: acct.Endpoint, Principal: acct.Principal, User: acct.User, HTTPClient: s.http}
 	if acct.Provider == store.ProviderGoogle {
-		cfg.Token = s.tokenSource(sub)
+		cfg.Token = s.tokenSource(sub, acct.User)
 	} else {
 		cfg.Password = acct.Secret
 	}
@@ -283,9 +292,9 @@ var errTokenRefused = errors.New("the provider no longer accepts the saved sign-
 // tokenSource returns a bearer for the subject's account, refreshing it from
 // the kept refresh token when it is about to expire. The refreshed tokens go
 // back into memory; the refresh token itself stays what the wallet keeps.
-func (s *Server) tokenSource(sub string) func(ctx context.Context) (string, error) {
+func (s *Server) tokenSource(sub, account string) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		acct, err := s.credStore().Get(ctx, sub)
+		acct, err := s.credStore().Get(ctx, sub, account)
 		if err != nil {
 			return "", err
 		}
@@ -303,7 +312,7 @@ func (s *Server) tokenSource(sub string) func(ctx context.Context) (string, erro
 		if t.RefreshToken != "" {
 			acct.RefreshToken = t.RefreshToken
 		}
-		_ = s.credStore().Put(ctx, sub, acct)
+		_ = s.credStore().Put(ctx, sub, account, acct)
 		return t.AccessToken, nil
 	}
 }
@@ -744,7 +753,7 @@ func (s *Server) changes(ctx context.Context, _ string, drv cal.Driver, body jso
 }
 
 func (s *Server) account(ctx context.Context, sub string, drv cal.Driver, _ json.RawMessage) (any, error) {
-	a, err := s.credStore().Get(ctx, sub)
+	a, err := s.credStore().Get(ctx, sub, connector.AccountOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -753,4 +762,17 @@ func (s *Server) account(ctx context.Context, sub string, drv cal.Driver, _ json
 		return nil, err
 	}
 	return map[string]any{"account": a.Redacted(), "calendars": cals}, nil
+}
+
+// describe declares which provider and product an account is, for the
+// holder's wallet to group by.
+func describe(a store.Account) connector.Description {
+	switch a.Provider {
+	case store.ProviderGoogle:
+		return connector.Description{ProviderID: "google", ProviderName: "Google", Product: "Google Calendar"}
+	case store.ProviderMicrosoft:
+		return connector.Description{ProviderID: "microsoft", ProviderName: "Microsoft", Product: "Outlook Calendar"}
+	}
+	d := provider.Domain(a.User)
+	return connector.Description{ProviderID: d, ProviderName: d, Product: "Calendar"}
 }

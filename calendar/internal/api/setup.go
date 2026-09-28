@@ -43,6 +43,7 @@ import (
 	"github.com/Privasys/connectors/calendar/internal/graphdrv"
 	"github.com/Privasys/connectors/calendar/internal/store"
 	"github.com/Privasys/connectors/sdk/connector"
+	"github.com/Privasys/connectors/sdk/credential"
 	"github.com/Privasys/connectors/sdk/oauth"
 	"github.com/Privasys/connectors/sdk/provider"
 )
@@ -164,8 +165,41 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 	return passwordElicit(user)
 }
 
-// Connect proves the answers and keeps the credential.
-func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (map[string]any, error) {
+// Connect proves the answers, keeps the credential, and names the account
+// connected. An address already connected here, answered alone, is that
+// account, nothing to prove again: it is how a holder with several accounts
+// says which one another app may use.
+func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (string, map[string]any, error) {
+	user := credential.Account(str(answers, "user"))
+	if user != "" && onlyAddress(answers) {
+		if acct, err := p.s.credStore().Get(r.Context(), sub, user); err == nil {
+			var keep map[string]any
+			if acct.RefreshToken != "" {
+				keep = map[string]any{"refresh_token": acct.RefreshToken, "provider": acct.Provider}
+			}
+			return user, keep, nil
+		}
+	}
+	keep, err := p.connect(r, sub, answers)
+	if err != nil {
+		return "", nil, err
+	}
+	return user, keep, nil
+}
+
+// onlyAddress says the answers carry the address and nothing else.
+func onlyAddress(answers map[string]any) bool {
+	for k, v := range answers {
+		if s, ok := v.(string); k == "user" || (ok && s == "") {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// connect proves the answers and keeps the credential.
+func (p *setup) connect(r *http.Request, sub string, answers map[string]any) (map[string]any, error) {
 	ctx := r.Context()
 	user := str(answers, "user")
 	if user == "" || discover.Domain(user) == "" {
@@ -316,10 +350,10 @@ func (p *setup) keepSignIn(ctx context.Context, sub string, who provider.Provide
 // keep holds a proven credential in memory and drops any connection opened
 // with the previous one.
 func (p *setup) keep(ctx context.Context, sub string, acct store.Account) error {
-	if err := p.s.credStore().Put(ctx, sub, acct); err != nil {
+	if err := p.s.credStore().Put(ctx, sub, acct.User, acct); err != nil {
 		return connector.Errorf(http.StatusInternalServerError, "%v", err)
 	}
-	p.s.dropConn(sub)
+	p.s.dropConn(sub, acct.User)
 	return nil
 }
 

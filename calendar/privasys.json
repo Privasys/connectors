@@ -274,7 +274,7 @@
     {
       "name": "account",
       "role": "status",
-      "description": "Which calendar account is connected for the acting user, and its calendars. Never returns the credential. If it answers that the calendar details are not in memory, do what the answer says: ask the user, then request access to their calendar.events resource with ask_again, so their device sends what it kept.",
+      "description": "Which calendar account is connected for the acting user, and its calendars. Never returns the credential. When several are connected, the answer lists them: call again, and every other tool, with \"account\" set to one; if it is not clear which, ask the user. If it answers that the calendar details are not in memory, do what the answer says: ask the user, then request access to their calendar.events resource with ask_again, so their device sends what it kept.",
       "endpoint": "/tools/account",
       "inputSchema": {
         "type": "object",
