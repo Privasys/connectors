@@ -92,7 +92,8 @@ jobs:
           # a check quietly stops matching anything and passes forever.
           routed = set()
           for line in src.splitlines():
-              for marker in ('s.tool(m, "', 'm.HandleFunc("'):
+              # ToolOverAccounts serves one tool across the holder's accounts.
+              for marker in ('s.tool(m, "', 'm.HandleFunc("', 'ToolOverAccounts(m, "'):
                   i = line.find(marker)
                   if i < 0:
                       continue
