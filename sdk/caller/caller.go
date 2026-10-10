@@ -34,6 +34,18 @@ const (
 	PeerVerifiedHeader = "X-Privasys-Peer-Verified"
 )
 
+// GrantHeader names the capability a call acts under: the id of a grant the
+// holder approved for the calling app. The connector looks the grant up,
+// checks it belongs to the attested caller, and takes the holder from it, so
+// the app never has to name the holder by an identifier it shares with this
+// service. Preferred over SubjectHeader, which remains for older callers.
+const GrantHeader = "X-Privasys-Grant"
+
+// GrantID returns the capability a call names, or "".
+func GrantID(r *http.Request) string {
+	return strings.TrimSpace(r.Header.Get(GrantHeader))
+}
+
 // ActingUser returns the user this call acts for, or "" when the platform
 // asserted none.
 func ActingUser(r *http.Request) string {

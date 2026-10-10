@@ -367,6 +367,19 @@ func (s *Service[T]) ToolOverAccounts(m *http.ServeMux, path string, need grant.
 func (s *Service[T]) tool(m *http.ServeMux, path string, need grant.Permission, h Handler, overAccounts bool) {
 	call := func(w http.ResponseWriter, r *http.Request) {
 		sub := caller.ActingUser(r)
+		// A call that names its capability is for that grant's holder, and
+		// only if the attested caller is the app the grant was approved for.
+		// The holder then comes from the grant, never from a header.
+		if gid := caller.GrantID(r); gid != "" {
+			holder, g, err := s.Grants().ByID(r.Context(), gid)
+			app := caller.App(r)
+			if err != nil || app == "" || g.Subject != app {
+				web.WriteErr(w, http.StatusForbidden,
+					"this capability is not live for the calling app; ask the holder's device again")
+				return
+			}
+			sub = holder
+		}
 		if sub == "" {
 			// Refused, not defaulted. There is no "the user" to fall back to,
 			// and guessing one would be guessing whose data to open.

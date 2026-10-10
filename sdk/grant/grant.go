@@ -244,6 +244,11 @@ type Store interface {
 	// holder's device", which is the difference between an agent that stops
 	// and one that asks again the moment the holder said no.
 	Revoked(ctx context.Context, userSub, subject, account string) bool
+	// ByID returns a live grant by its id, with the holder it belongs to: how
+	// an app names the holder by the capability it was given rather than by
+	// an identifier it would have to share with this service. ErrNoGrant or
+	// ErrExpired otherwise.
+	ByID(ctx context.Context, id string) (userSub string, g Grant, err error)
 	// Close forgets every grant of every holder; the store stays usable.
 	Close() error
 }
@@ -307,6 +312,27 @@ func (m *Memory) Find(_ context.Context, userSub, subject, account string) (Gran
 		return g, nil
 	}
 	return Grant{}, ErrNoGrant
+}
+
+func (m *Memory) ByID(_ context.Context, id string) (string, Grant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id == "" {
+		return "", Grant{}, ErrNoGrant
+	}
+	now := time.Now()
+	for userSub, gs := range m.by {
+		for _, g := range gs {
+			if g.ID != id {
+				continue
+			}
+			if !g.Live(now) {
+				return "", Grant{}, ErrExpired
+			}
+			return userSub, g, nil
+		}
+	}
+	return "", Grant{}, ErrNoGrant
 }
 
 func (m *Memory) ForApp(_ context.Context, userSub, subject string) []Grant {

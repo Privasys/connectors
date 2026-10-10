@@ -777,3 +777,40 @@ func TestCloseForgetsEverything(t *testing.T) {
 		t.Fatal("Close should tell the connector to close everything")
 	}
 }
+
+// A call that names its capability acts for that grant's holder, and only
+// for the app the grant was approved for: the caller never has to name the
+// holder by an identifier it shares with this connector.
+func TestACallNamingItsCapabilityActsForTheGrantsHolder(t *testing.T) {
+	r := newRig(t, true)
+	r.connect(t, "user-1", "u@example.com")
+	id := r.mint(t, "user-1", []string{"read"})
+
+	byGrant := func(app, header string) map[string]string {
+		h := map[string]string{caller.GrantHeader: id}
+		if app != "" {
+			h[caller.PeerAppHeader] = app
+		}
+		if header != "" {
+			h[caller.SubjectHeader] = header
+		}
+		return h
+	}
+	if w := r.do(http.MethodPost, "/tools/read_thing", byGrant(testApp, ""), `{}`); w.Code != http.StatusOK {
+		t.Fatalf("the grant's own app, naming nobody: %d %s", w.Code, w.Body)
+	}
+	// An identifier header cannot redirect a granted call to someone else.
+	if w := r.do(http.MethodPost, "/tools/read_thing", byGrant(testApp, "user-2"), `{}`); w.Code != http.StatusOK {
+		t.Fatalf("a stray acting-user header changed the holder: %d %s", w.Code, w.Body)
+	}
+	if w := r.do(http.MethodPost, "/tools/read_thing", byGrant(otherApp, ""), `{}`); w.Code != http.StatusForbidden {
+		t.Fatalf("another app used the grant id: %d %s", w.Code, w.Body)
+	}
+	if w := r.do(http.MethodPost, "/tools/read_thing", byGrant("", ""), `{}`); w.Code != http.StatusForbidden {
+		t.Fatalf("an unattested caller used the grant id: %d %s", w.Code, w.Body)
+	}
+	unknown := map[string]string{caller.GrantHeader: "nope", caller.PeerAppHeader: testApp}
+	if w := r.do(http.MethodPost, "/tools/read_thing", unknown, `{}`); w.Code != http.StatusForbidden {
+		t.Fatalf("an unknown grant id: %d %s", w.Code, w.Body)
+	}
+}
