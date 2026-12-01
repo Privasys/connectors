@@ -17,4 +17,4 @@ replace github.com/Privasys/connectors/sdk => ../sdk
 // The RA-TLS client the sdk's Drive leg is built on. A replace in the sdk's
 // own go.mod does not reach a module that requires it, so the same pin is
 // named here; the two must agree.
-replace enclave-os-mini/clients/go => github.com/Privasys/ra-tls-clients/go v0.0.0-20260909145749-a5c458d7601e
+replace enclave-os-mini/clients/go => github.com/Privasys/ra-tls-clients/go v0.0.0-20261201140705-e8d5041fa00d

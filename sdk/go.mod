@@ -12,4 +12,4 @@ require (
 // its public repository at an exact commit rather than by name: the attested
 // leg is what decides whether a holder's document leaves this service, and it
 // must not change under a rebuild. Bump the pseudo-version deliberately.
-replace enclave-os-mini/clients/go => github.com/Privasys/ra-tls-clients/go v0.0.0-20260909145749-a5c458d7601e
+replace enclave-os-mini/clients/go => github.com/Privasys/ra-tls-clients/go v0.0.0-20261201140705-e8d5041fa00d

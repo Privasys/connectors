@@ -5,7 +5,6 @@ package drive
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -52,8 +51,10 @@ type Transport struct {
 
 	Timeout time.Duration
 
-	getClientCert  func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
-	clientEvidence rc.ClientEvidenceSource
+	// id is the container's attested identity, when it runs on the
+	// platform. Its manager keeps the identity key and makes the attested
+	// connection (EgressIdentity.ConnectCompat): the container never holds it.
+	id *rc.EgressIdentity
 
 	once sync.Once
 	pool *http.Transport
@@ -83,9 +84,7 @@ func NewTransport(host, expectedAppID, expectedDigest string) (*Transport, error
 		Timeout:        20 * time.Second,
 	}
 	if mgr := os.Getenv("PRIVASYS_MANAGER_URL"); mgr != "" {
-		id := rc.NewEgressIdentity(mgr, os.Getenv("PRIVASYS_CONTAINER_TOKEN"))
-		t.getClientCert = id.GetClientCertificate
-		t.clientEvidence = id.ClientEvidence
+		t.id = rc.NewEgressIdentity(mgr, os.Getenv("PRIVASYS_CONTAINER_TOKEN"))
 	}
 	return t, nil
 }
@@ -94,7 +93,7 @@ func NewTransport(host, expectedAppID, expectedDigest string) (*Transport, error
 // Drive's strict attested-caller check only engages when it can, so a
 // deployment that reports false is one where the grant is enforced by key
 // alone.
-func (t *Transport) Mutual() bool { return t.getClientCert != nil }
+func (t *Transport) Mutual() bool { return t.id != nil }
 
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" {
@@ -151,12 +150,16 @@ func (t *Transport) dialVerified(_ context.Context, _ string, addr string) (net.
 
 	// A fresh challenge per connection: the peer must bind its quote to THIS
 	// handshake, so a replayed quote or an intercepted session cannot pass.
-	cli, err := rc.Connect(host, port, &rc.Options{
-		ServerName:           host,
-		Timeout:              t.Timeout,
-		GetClientCertificate: t.getClientCert,
-		ClientEvidence:       t.clientEvidence,
-	})
+	opts := &rc.Options{ServerName: host, Timeout: t.Timeout}
+	var cli *rc.Client
+	if t.id != nil {
+		// On the platform the manager makes the connection with this
+		// container's identity (the old flow only on a host before
+		// tdx-v0.2.157).
+		cli, err = t.id.ConnectCompat(host, port, opts)
+	} else {
+		cli, err = rc.Connect(host, port, opts)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("attested: connect %s: %w", host, err)
 	}
@@ -176,7 +179,7 @@ func (t *Transport) dialVerified(_ context.Context, _ string, addr string) (net.
 		cli.Close()
 		return nil, err
 	}
-	return cli.Conn(), nil
+	return cli.NetConn(), nil
 }
 
 // checkIdentity holds the peer to what was pinned.
