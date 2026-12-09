@@ -13,13 +13,15 @@
 //
 // The runtime holds every other endpoint at 503 until POST /configure
 // succeeds, and re-arms the gate on each restart, so a deployment cannot
-// serve on settings nobody supplied. What the settings ARE is the
+// serve on settings nobody supplied. Settings stored on the sealed volume
+// were supplied: NewGate tells the runtime when it finds them. What the settings ARE is the
 // connector's: the shape lives with the connector as a type satisfying
 // Config, and everything about storing it, gating on it and attesting it
 // lives here.
 package configure
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/asn1"
 	"encoding/base64"
@@ -134,8 +136,13 @@ type Gate[C Config[C]] struct {
 	OnApply func(C)
 }
 
-// NewGate arms the gate over the settings loaded at startup.
+// NewGate arms the gate over the settings loaded at startup. When they were
+// found, it also tells the runtime in the background, which otherwise holds
+// the deployment at 503 after every restart (see resume.go).
 func NewGate[C Config[C]](path string, initial C, alreadySet bool) *Gate[C] {
+	if alreadySet {
+		go resume(context.Background(), resumer, resumePause)
+	}
 	return &Gate[C]{path: path, current: initial, set: alreadySet}
 }
 
