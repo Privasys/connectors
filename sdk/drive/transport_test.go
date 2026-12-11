@@ -4,6 +4,8 @@
 package drive
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -134,5 +136,39 @@ func TestNormaliseAppID(t *testing.T) {
 		if got := NormaliseAppID(bad); got != "" {
 			t.Errorf("NormaliseAppID(%q) = %q, want empty", bad, got)
 		}
+	}
+}
+
+// Without attestation servers nothing is dialled, a failure to get them is
+// tried again on the next dial, and once they are there they are kept.
+func TestQuoteVerificationIsKeptOnlyOnceItWorks(t *testing.T) {
+	tr, _ := NewTransport("drive.example", peerApp, "")
+	calls := 0
+	fail := true
+	tr.verification = func(context.Context) (rc.QuoteVerification, error) {
+		calls++
+		if fail {
+			return rc.QuoteVerification{}, errors.New("not on the platform")
+		}
+		return rc.QuoteVerification{Base: rc.PrivasysServers(rc.StaticToken("tok"))}, nil
+	}
+	if _, err := tr.dialVerified(context.Background(), "tcp", "drive.example:443"); err == nil ||
+		!strings.Contains(err.Error(), "no attestation server") {
+		t.Fatalf("a dial without attestation servers must be refused before connecting: %v", err)
+	}
+	fail = false
+	for i := 0; i < 2; i++ {
+		qv, err := tr.quoteVerification(context.Background())
+		if err != nil || len(qv.Base) != 1 || qv.Base[0].URL != rc.PrivasysAttestationServer {
+			t.Fatalf("the Privasys server was not used: %+v, %v", qv, err)
+		}
+	}
+	if calls != 2 {
+		t.Errorf("the failure must not be kept and the success must be: %d calls, want 2", calls)
+	}
+
+	tr.verification, tr.qv = nil, nil
+	if _, err := tr.quoteVerification(context.Background()); err == nil {
+		t.Error("a transport with no attestation servers must refuse")
 	}
 }

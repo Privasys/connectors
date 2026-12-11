@@ -59,6 +59,14 @@ type Transport struct {
 	// connection (EgressIdentity.ConnectCompat): the container never holds it.
 	id *rc.EgressIdentity
 
+	// verification names the attestation servers that must confirm the
+	// peer's quote: Privasys's, with the bearer the platform hands this
+	// workload (rc.PlatformVerification). Built at the first dial and kept;
+	// a failure is not kept, so the next dial tries again.
+	verification func(context.Context) (rc.QuoteVerification, error)
+	qvMu         sync.Mutex
+	qv           *rc.QuoteVerification
+
 	once sync.Once
 	pool *http.Transport
 }
@@ -66,9 +74,9 @@ type Transport struct {
 // NewTransport builds the transport from the runtime's environment.
 //
 // The mutual leg (this connector proving what IT is to Drive) comes from the
-// manager, which mints the identity and quotes it per connection. Off the
-// platform those are absent and the dial stays server-auth only, which is
-// why the caller must still refuse to run in production without them.
+// manager, which mints the identity and quotes it per connection. The
+// attestation servers and their bearer come from the platform too
+// (rc.PlatformVerification), so off the platform every dial is refused.
 func NewTransport(host, expectedAppID, expectedDigest string) (*Transport, error) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
@@ -85,6 +93,7 @@ func NewTransport(host, expectedAppID, expectedDigest string) (*Transport, error
 		ExpectedAppID:  appID,
 		ExpectedDigest: strings.ToLower(strings.TrimSpace(expectedDigest)),
 		Timeout:        20 * time.Second,
+		verification:   rc.PlatformVerification,
 	}
 	if mgr := os.Getenv("PRIVASYS_MANAGER_URL"); mgr != "" {
 		t.id = rc.NewEgressIdentity(mgr, os.Getenv("PRIVASYS_CONTAINER_TOKEN"))
@@ -141,7 +150,11 @@ func (t *Transport) CloseIdleConnections() {
 // checked. Requests then multiplex over that verified channel until it idles
 // out, which is the same verify-once-per-channel argument the platform's
 // other pooled attested legs make.
-func (t *Transport) dialVerified(_ context.Context, _ string, addr string) (net.Conn, error) {
+func (t *Transport) dialVerified(ctx context.Context, _ string, addr string) (net.Conn, error) {
+	qv, err := t.quoteVerification(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("attested: no attestation server can check %s, refusing to send anything: %w", t.Host, err)
+	}
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		host, portStr = addr, "443"
@@ -174,7 +187,9 @@ func (t *Transport) dialVerified(_ context.Context, _ string, addr string) (net.
 		cli.Close()
 		return nil, fmt.Errorf("attested: %s sent no attestation evidence, refusing to send anything", host)
 	}
-	info, verr := cli.VerifyCertificate(&rc.VerificationPolicy{TEE: driveTEE})
+	// Every attestation server named must confirm the quote; the client
+	// refuses otherwise.
+	info, verr := cli.VerifyCertificate(&rc.VerificationPolicy{TEE: driveTEE, QuoteVerification: qv})
 	if verr != nil {
 		cli.Close()
 		return nil, fmt.Errorf(
@@ -186,6 +201,25 @@ func (t *Transport) dialVerified(_ context.Context, _ string, addr string) (net.
 		return nil, err
 	}
 	return cli.NetConn(), nil
+}
+
+// quoteVerification returns the attestation servers, built at the first call
+// that succeeds and kept after that.
+func (t *Transport) quoteVerification(ctx context.Context) (rc.QuoteVerification, error) {
+	t.qvMu.Lock()
+	defer t.qvMu.Unlock()
+	if t.qv != nil {
+		return *t.qv, nil
+	}
+	if t.verification == nil {
+		return rc.QuoteVerification{}, errors.New("no attestation servers are set")
+	}
+	qv, err := t.verification(ctx)
+	if err != nil {
+		return rc.QuoteVerification{}, err
+	}
+	t.qv = &qv
+	return qv, nil
 }
 
 // checkIdentity holds the peer to what was pinned.
