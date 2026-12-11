@@ -18,6 +18,9 @@ import (
 	rc "enclave-os-mini/clients/go/ratls"
 )
 
+// driveTEE is the kind of enclave Drive runs in.
+const driveTEE = rc.TeeTypeTDX
+
 // Transport is an http.RoundTripper that dials one attested peer, Drive,
 // over mutual RA-TLS.
 //
@@ -164,11 +167,14 @@ func (t *Transport) dialVerified(_ context.Context, _ string, addr string) (net.
 		return nil, fmt.Errorf("attested: connect %s: %w", host, err)
 	}
 
-	tee := rc.TeeTypeSGX
-	if ev := cli.Evidence(); ev != nil && strings.HasPrefix(ev.TEE, "tdx") {
-		tee = rc.TeeTypeTDX
+	// The kind of enclave is what this transport expects, never what the
+	// peer says it is: Drive runs on Enclave OS Virtual, so Intel TDX. A
+	// connection that brings no evidence at all is refused here too.
+	if cli.Evidence() == nil {
+		cli.Close()
+		return nil, fmt.Errorf("attested: %s sent no attestation evidence, refusing to send anything", host)
 	}
-	info, verr := cli.VerifyCertificate(&rc.VerificationPolicy{TEE: tee})
+	info, verr := cli.VerifyCertificate(&rc.VerificationPolicy{TEE: driveTEE})
 	if verr != nil {
 		cli.Close()
 		return nil, fmt.Errorf(
