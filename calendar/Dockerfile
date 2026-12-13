@@ -30,7 +30,7 @@ RUN go build -mod=readonly -trimpath -ldflags="-s -w" \
 
 # ---------------------------------------------------------------------------
 
-FROM alpine:3.21
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # Certificates only. Nothing else: no shell utilities to be borrowed, no
 # package manager left armed. A connector holds calendar credentials in its
