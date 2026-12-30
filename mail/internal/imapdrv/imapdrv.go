@@ -261,9 +261,14 @@ func (d *Driver) idleDone() {
 // answer differs per provider and per account. An account may also publish
 // only some of its folders over IMAP, so absence is normal and gets a
 // fallback rather than an error.
-func (d *Driver) resolveFolders() {
-	if d.cl == nil && d.reconnect(context.Background()) != nil {
-		return
+//
+// It fails only when there is no connection and none can be made: selectBox
+// dials again by itself, any other use of the connection must stop there.
+func (d *Driver) resolveFolders() error {
+	if d.cl == nil {
+		if err := d.reconnect(context.Background()); err != nil {
+			return err
+		}
 	}
 	d.folders.once.Do(func() {
 		d.folders.inbox = "INBOX"
@@ -286,6 +291,7 @@ func (d *Driver) resolveFolders() {
 			}
 		}
 	})
+	return nil
 }
 
 // lock takes the mailbox for one call, or gives up when ctx ends: whoever
@@ -602,7 +608,7 @@ func threadID(e *imap.Envelope) string {
 func (d *Driver) List(ctx context.Context, o mail.ListOptions) (mail.Page, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.resolveFolders()
+	_ = d.resolveFolders()
 
 	folder := o.Folder
 	if folder == "" {
@@ -847,7 +853,7 @@ func (d *Driver) Thread(ctx context.Context, id string, maxBytes int) ([]mail.Me
 func (d *Driver) Search(ctx context.Context, query string, o mail.ListOptions) (mail.Page, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.resolveFolders()
+	_ = d.resolveFolders()
 
 	folder := o.Folder
 	if folder == "" {
@@ -893,7 +899,7 @@ func (d *Driver) Search(ctx context.Context, query string, o mail.ListOptions) (
 func (d *Driver) Sent(ctx context.Context, limit int, since time.Time) ([]mail.Message, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.resolveFolders()
+	_ = d.resolveFolders()
 
 	sd, err := d.selectBox(context.Background(), d.folders.sent, true)
 	if err != nil {
@@ -1013,7 +1019,9 @@ func (d *Driver) CreateDraft(ctx context.Context, dr mail.Draft) (mail.DraftRef,
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.resolveFolders()
+	if err := d.resolveFolders(); err != nil {
+		return mail.DraftRef{}, fmt.Errorf("store draft: %w", err)
+	}
 
 	raw := buildReply(d.cfg.User, parent, dr)
 	app := d.cl.Append(d.folders.drafts, int64(len(raw)), &imap.AppendOptions{
@@ -1201,7 +1209,7 @@ func (d *Driver) fetchMetaUIDs(uids []imap.UID) ([]*imapclient.FetchMessageBuffe
 func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) ([]mail.Change, string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.resolveFolders()
+	_ = d.resolveFolders()
 
 	sd, err := d.selectBox(context.Background(), d.folders.inbox, true)
 	if err != nil {

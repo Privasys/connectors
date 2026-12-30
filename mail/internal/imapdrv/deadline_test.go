@@ -128,3 +128,19 @@ func TestAttachmentEndsWithItsDeadlineWhenTheServerGoesSilent(t *testing.T) {
 	}
 	d.mu.Unlock()
 }
+
+// A draft for a server that can no longer be reached is refused: there is no
+// connection to store it on.
+func TestADraftWithNoConnectionIsRefused(t *testing.T) {
+	d, _ := mailboxThatStops(t)
+	dialTLS = func(context.Context, string) (net.Conn, error) { return nil, errors.New("no route") }
+	if err := d.Close(); err != nil {
+		t.Log(err)
+	}
+	if err := d.resolveFolders(); !errors.Is(err, ErrUnreachable) {
+		t.Errorf("no connection: %v", err)
+	}
+	if d.cl != nil {
+		t.Error("a connection was kept")
+	}
+}
