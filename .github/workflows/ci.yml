@@ -86,7 +86,10 @@ jobs:
       # from something the catalogue promised, so the two are checked against
       # each other rather than trusted to stay in step. `configure` is the
       # sdk's route and is not looked for here.
+      # check/ is not a connector and has no internal/api; its own test compares
+      # the two.
       - name: Manifest and routes agree
+        if: matrix.connector != 'check'
         run: |
           python3 - <<'PY'
           import json, sys, glob
