@@ -42,6 +42,7 @@ var answers = map[string]string{
 	"get_message":    `{"id":"1","text":"PRIVATE","attachments":[{"name":"PRIVATE.pdf","size":9,"part":"2"},{"name":"PRIVATE.docx","size":9,"part":"3"},{"name":"PRIVATE.exe","size":9,"part":"4"}]}`,
 	"create_draft":   `{"draft":{"id":"d1"}}`,
 	"delete_draft":   `{"ok":true}`,
+	"list_sent":      `{"messages":[{"text":"PRIVATE"}],"count":1}`,
 	"get_attachment": `{"name":"PRIVATE","text":"PRIVATE"}`,
 	"list_calendars": `{"calendars":[{"name":"PRIVATE"}]}`,
 	"list_events":    `{"events":[{"title":"PRIVATE"},{}]}`,
@@ -121,7 +122,7 @@ func TestNothingIsCalledWithoutAnApproval(t *testing.T) {
 
 func TestTheAnswerHoldsNothingAToolReturned(t *testing.T) {
 	run, calls := serve(t, approved(), true)
-	for path, want := range map[string]int{"/check-mail": 7, "/check-calendar": 3, "/check-files": 4} {
+	for path, want := range map[string]int{"/check-mail": 8, "/check-calendar": 3, "/check-files": 4} {
 		code, body := run(path, "role=owner; sub=ada")
 		var got struct{ Passed, Failed, Skipped int }
 		if err := json.Unmarshal([]byte(body), &got); err != nil || code != http.StatusOK || got.Passed != want || got.Failed != 0 {

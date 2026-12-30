@@ -14,7 +14,7 @@
     },
     {
       "name": "check-mail",
-      "description": "Use the mailbox the owner connected: lists messages, reads one, stores a draft and removes it, and reads one attachment of each kind. Answers counts and verdicts only, never content.",
+      "description": "Use the mailbox the owner connected: lists messages, reads one, stores a draft and removes it, reads one sent message and one attachment of each kind. Answers counts and verdicts only, never content.",
       "endpoint": "/check-mail",
       "inputSchema": {
         "type": "object",

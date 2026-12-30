@@ -7,7 +7,7 @@ It is not a connector and holds no credential. Its owner runs it from the comman
 | Command | What it does |
 |---|---|
 | `privasys --test apps call connector-check connect-mail` | asks the owner's phone to connect a mailbox |
-| `privasys --test apps call connector-check check-mail` | lists messages, reads one, stores a draft and removes it, reads one attachment of each kind |
+| `privasys --test apps call connector-check check-mail` | lists messages, reads one, stores a draft and removes it, reads one sent message and one attachment of each kind |
 | `connect-calendar`, `check-calendar` | the same for a calendar: lists the calendars and the coming week |
 | `connect-files`, `check-files` | the same for OneDrive, SharePoint or Google Drive: lists, and reads one file of each kind |
 

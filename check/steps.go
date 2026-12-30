@@ -49,6 +49,14 @@ func Mail(ctx context.Context, c *Caller) []Step {
 		out = append(out, passed("read a message", "%d characters", utf8.RuneCountInString(m.Text)))
 	}
 	out = append(out, draft(ctx, c, page.Headers)...)
+	var sent struct {
+		Count int `json:"count"`
+	}
+	if err := c.call(ctx, "list_sent", map[string]any{"limit": 1}, &sent); err != nil {
+		out = append(out, failed("list sent mail", err))
+	} else {
+		out = append(out, passed("list sent mail", "%d read", sent.Count))
+	}
 
 	found, tries := map[string]map[string]any{}, 0
 	for _, h := range page.Headers {
