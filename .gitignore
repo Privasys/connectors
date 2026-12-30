@@ -17,6 +17,9 @@ _empty/
 /imap-spike.exe
 mail/imap-spike.exe
 
+# A connector built in place for a local run.
+*.exe
+
 # A sibling checkout of the RA-TLS client that earlier builds needed, and a
 # workstation may still have beside the module. It is never committed here.
 /ra-tls-clients

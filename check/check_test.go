@@ -139,8 +139,6 @@ func TestTheAnswerHoldsNothingAToolReturned(t *testing.T) {
 	}
 }
 
-// Every route the manifest names exists and is the owner's, and every route
-// there is, is named.
 func TestTheCalendarsLeftOutAreCounted(t *testing.T) {
 	run, _ := serve(t, approved(), true)
 	if _, body := run("/check-calendar", "role=owner; sub=ada"); !strings.Contains(body, "2 events, 1 calendars the provider could not open") {
@@ -148,6 +146,8 @@ func TestTheCalendarsLeftOutAreCounted(t *testing.T) {
 	}
 }
 
+// Every route the manifest names exists and is the owner's, and every route
+// there is, is named.
 func TestTheManifestAndTheRoutesAgree(t *testing.T) {
 	raw, err := os.ReadFile("privasys.json")
 	if err != nil {
