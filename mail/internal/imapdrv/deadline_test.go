@@ -138,7 +138,7 @@ func TestADraftWithNoConnectionIsRefused(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Log(err)
 	}
-	if err := d.resolveFolders(); !errors.Is(err, ErrUnreachable) {
+	if err := d.resolveFolders(context.Background()); !errors.Is(err, ErrUnreachable) {
 		t.Errorf("no connection: %v", err)
 	}
 	if d.cl != nil {

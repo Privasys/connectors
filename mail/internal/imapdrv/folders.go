@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
 )
 
 // Said when a mailbox has no such folder, or none that can be told apart. It
@@ -19,6 +21,14 @@ var (
 	errNoDrafts = errors.New("this mailbox shows no drafts folder that can be recognised, so nothing was stored")
 	errNoSent   = errors.New("this mailbox shows no sent folder that can be recognised")
 )
+
+// Every IMAP server calls it this (RFC 3501, 5.1), so reading it asks for no
+// folder list.
+const inbox = "INBOX"
+
+// How long finding the folders may take, a new sign-in included. The mailbox
+// is locked meanwhile, and a server that stops answering must not keep it.
+var foldersWait = 30 * time.Second
 
 // What the folders are called where a server labels nothing: the names the
 // common servers and mail programs create, the usual one first. A name counts
@@ -43,38 +53,39 @@ var (
 // It fails when there is no connection and none can be made (selectBox dials
 // again by itself, any other use of the connection must stop there), or when
 // the folders cannot be listed; the next call then asks again.
-func (d *Driver) resolveFolders() error {
-	d.folders.inbox = "INBOX"
+func (d *Driver) resolveFolders(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, foldersWait)
+	defer cancel()
 	fresh := d.cl == nil
 	if fresh {
-		if err := d.reconnect(context.Background()); err != nil {
+		if err := d.reconnect(ctx); err != nil {
 			return err
 		}
 	}
 	if d.folders.known {
 		return nil
 	}
-	err := d.findFolders()
-	if err != nil && !fresh {
+	err := d.within(ctx, d.findFolders)
+	if err != nil && !fresh && ctx.Err() == nil {
 		// The connection may have died since the last call: once more on a
 		// new one.
-		if rerr := d.reconnect(context.Background()); rerr != nil {
+		if rerr := d.reconnect(ctx); rerr != nil {
 			return fmt.Errorf("%w (reconnect: %v)", err, rerr)
 		}
-		err = d.findFolders()
+		err = d.within(ctx, d.findFolders)
 	}
 	return err
 }
 
-func (d *Driver) findFolders() error {
+func (d *Driver) findFolders(cl *imapclient.Client) error {
 	var labelled []*imap.ListData
-	if d.cl.Caps().Has(imap.CapSpecialUse) {
+	if cl.Caps().Has(imap.CapSpecialUse) {
 		// A refusal is not the end: the plain list below still answers.
-		labelled, _ = d.cl.List("", "*", &imap.ListOptions{SelectSpecialUse: true, ReturnSpecialUse: true}).Collect()
+		labelled, _ = cl.List("", "*", &imap.ListOptions{SelectSpecialUse: true, ReturnSpecialUse: true}).Collect()
 	}
 	sent, drafts := labelledAs(labelled, imap.MailboxAttrSent), labelledAs(labelled, imap.MailboxAttrDrafts)
 	if sent == "" || drafts == "" {
-		all, err := d.cl.List("", "*", nil).Collect()
+		all, err := cl.List("", "*", nil).Collect()
 		if err != nil {
 			return fmt.Errorf("list the folders: %w", err)
 		}

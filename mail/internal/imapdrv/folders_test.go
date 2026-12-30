@@ -27,9 +27,11 @@ type listing struct {
 	announces bool
 	refuse    *atomic.Bool
 	refused   *atomic.Int32
+	lists     *atomic.Int32
 }
 
 func (s listing) List(w *imapserver.ListWriter, ref string, patterns []string, o *imap.ListOptions) error {
+	s.lists.Add(1)
 	asked := o != nil && (o.SelectSpecialUse || o.ReturnSpecialUse)
 	if s.refuse.Load() || asked && !s.announces {
 		s.refused.Add(1)
@@ -58,6 +60,8 @@ type folderServer struct {
 	user    *imapmemserver.User
 	refuse  atomic.Bool
 	refused atomic.Int32
+	silent  atomic.Bool
+	lists   atomic.Int32
 }
 
 // mailboxWith serves INBOX and the given folders, each with one message.
@@ -88,7 +92,7 @@ func mailboxWith(t *testing.T, folders map[string]imap.MailboxAttr, announces bo
 	}
 	srv := imapserver.New(&imapserver.Options{InsecureAuth: true, Caps: caps,
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-			return listing{mem.NewSession(), labels, announces, &fs.refuse, &fs.refused}, nil, nil
+			return listing{mem.NewSession(), labels, announces, &fs.refuse, &fs.refused, &fs.lists}, nil, nil
 		}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -98,7 +102,13 @@ func mailboxWith(t *testing.T, folders map[string]imap.MailboxAttr, announces bo
 	t.Cleanup(func() { _ = srv.Close() })
 	prev := dialTLS
 	dialTLS = func(ctx context.Context, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "tcp", ln.Addr().String())
+		c, err := (&net.Dialer{}).DialContext(ctx, "tcp", ln.Addr().String())
+		return silent{c, func() string {
+			if fs.silent.Load() {
+				return "LIST"
+			}
+			return ""
+		}}, err
 	}
 	t.Cleanup(func() { dialTLS = prev })
 	if fs.driver, err = Open(Config{Host: "mail.example.org:993", User: "ada", Password: "pw"}); err != nil {
@@ -211,5 +221,46 @@ func TestAFailedListIsAskedAgain(t *testing.T) {
 	}
 	if _, err := fs.driver.CreateDraft(context.Background(), draft); err != nil {
 		t.Errorf("a draft once the server answers: %v", err)
+	}
+}
+
+// Reading the inbox needs no folder list, so a server whose list always fails
+// is never asked for it.
+func TestTheInboxIsReadWithoutAFolderList(t *testing.T) {
+	fs := mailboxWith(t, nil, false)
+	fs.refuse.Store(true)
+	if page, err := fs.driver.List(context.Background(), mail.ListOptions{}); err != nil || len(page.Headers) != 1 {
+		t.Errorf("list: %v, %+v", err, page)
+	}
+	if page, err := fs.driver.Search(context.Background(), "Lunch", mail.ListOptions{}); err != nil || len(page.Headers) != 1 {
+		t.Errorf("search: %v, %+v", err, page)
+	}
+	if _, _, err := fs.driver.Changes(context.Background(), "", 0); err != nil {
+		t.Errorf("changes: %v", err)
+	}
+	if n := fs.lists.Load(); n != 0 {
+		t.Errorf("the folders were listed %d times", n)
+	}
+}
+
+// A server that goes silent at the list gives the mailbox back in time, and
+// the mailbox works again once it answers.
+func TestASilentFolderListEnds(t *testing.T) {
+	prev := foldersWait
+	foldersWait = 200 * time.Millisecond
+	t.Cleanup(func() { foldersWait = prev })
+	fs := mailboxWith(t, map[string]imap.MailboxAttr{"Drafts": "", "Sent": ""}, false)
+	fs.silent.Store(true)
+	start := time.Now()
+	if _, err := fs.driver.Sent(context.Background(), 5, time.Time{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a silent server: %v", err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("it took %v", took)
+	}
+	fs.silent.Store(false)
+	foldersWait = prev
+	if _, err := fs.driver.Sent(context.Background(), 5, time.Time{}); err != nil {
+		t.Errorf("once it answers again: %v", err)
 	}
 }

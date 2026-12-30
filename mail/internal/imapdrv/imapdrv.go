@@ -131,7 +131,6 @@ type Driver struct {
 
 	folders struct {
 		known  bool // sent and drafts were looked for; "" is "there is none"
-		inbox  string
 		sent   string
 		drafts string
 	}
@@ -578,11 +577,9 @@ func threadID(e *imap.Envelope) string {
 func (d *Driver) List(ctx context.Context, o mail.ListOptions) (mail.Page, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_ = d.resolveFolders()
-
 	folder := o.Folder
 	if folder == "" {
-		folder = d.folders.inbox
+		folder = inbox
 	}
 	sd, err := d.selectBox(context.Background(), folder, true)
 	if err != nil {
@@ -823,11 +820,9 @@ func (d *Driver) Thread(ctx context.Context, id string, maxBytes int) ([]mail.Me
 func (d *Driver) Search(ctx context.Context, query string, o mail.ListOptions) (mail.Page, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_ = d.resolveFolders()
-
 	folder := o.Folder
 	if folder == "" {
-		folder = d.folders.inbox
+		folder = inbox
 	}
 	sd, err := d.selectBox(context.Background(), folder, true)
 	if err != nil {
@@ -869,7 +864,7 @@ func (d *Driver) Search(ctx context.Context, query string, o mail.ListOptions) (
 func (d *Driver) Sent(ctx context.Context, limit int, since time.Time) ([]mail.Message, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if err := d.resolveFolders(); err != nil {
+	if err := d.resolveFolders(ctx); err != nil {
 		return nil, err
 	}
 	if d.folders.sent == "" {
@@ -993,7 +988,7 @@ func (d *Driver) CreateDraft(ctx context.Context, dr mail.Draft) (mail.DraftRef,
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if err := d.resolveFolders(); err != nil {
+	if err := d.resolveFolders(ctx); err != nil {
 		return mail.DraftRef{}, fmt.Errorf("store draft: %w", err)
 	}
 	if d.folders.drafts == "" {
@@ -1030,7 +1025,7 @@ func (d *Driver) DeleteDraft(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := d.resolveFolders(); err != nil {
+	if err := d.resolveFolders(ctx); err != nil {
 		return err
 	}
 	if d.folders.drafts == "" || mid.Folder != d.folders.drafts {
@@ -1189,9 +1184,7 @@ func (d *Driver) fetchMetaUIDs(uids []imap.UID) ([]*imapclient.FetchMessageBuffe
 func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) ([]mail.Change, string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_ = d.resolveFolders()
-
-	sd, err := d.selectBox(context.Background(), d.folders.inbox, true)
+	sd, err := d.selectBox(context.Background(), inbox, true)
 	if err != nil {
 		return nil, since, err
 	}
@@ -1219,7 +1212,7 @@ func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) 
 	if err := d.connectWithHandler(arrived); err != nil {
 		return nil, since, err
 	}
-	if _, err := d.selectBox(context.Background(), d.folders.inbox, true); err != nil {
+	if _, err := d.selectBox(context.Background(), inbox, true); err != nil {
 		return nil, since, err
 	}
 	idle, err := d.cl.Idle()
@@ -1244,7 +1237,7 @@ func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) 
 	if !woke {
 		return nil, uidCursor(sd.UIDValidity, from), nil
 	}
-	sd2, err := d.selectBox(context.Background(), d.folders.inbox, true)
+	sd2, err := d.selectBox(context.Background(), inbox, true)
 	if err != nil {
 		return nil, since, err
 	}
@@ -1274,7 +1267,7 @@ func (d *Driver) arrivalsFrom(from imap.UID, sd *imap.SelectData) ([]mail.Change
 	var out []mail.Change
 	for _, u := range uids {
 		out = append(out, mail.Change{
-			ID:   encodeID(msgID{Folder: d.folders.inbox, UIDValidity: sd.UIDValidity, UID: u}),
+			ID:   encodeID(msgID{Folder: inbox, UIDValidity: sd.UIDValidity, UID: u}),
 			Kind: "arrived",
 		})
 	}
