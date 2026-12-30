@@ -24,6 +24,7 @@ on:
       - 'calendar/**'
       - 'files/**'
       - 'meetings/**'
+      - 'check/**'
       - 'sdk/**'
       - '.github/workflows/publish.yml'
   workflow_dispatch:
@@ -33,7 +34,7 @@ permissions:
   packages: write
 
 env:
-  CONNECTORS: mail calendar files meetings
+  CONNECTORS: mail calendar files meetings check
 
 jobs:
   changes:

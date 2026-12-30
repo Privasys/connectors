@@ -1,0 +1,105 @@
+{
+  "tools": [
+    {
+      "name": "connect-mail",
+      "description": "Ask the owner's phone to connect their mailbox to the test connector for this app.",
+      "endpoint": "/connect-mail",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "x-privasys": {
+        "auth": "owner"
+      }
+    },
+    {
+      "name": "check-mail",
+      "description": "Use the mailbox the owner connected: lists messages, reads one, stores a draft and removes it, and reads one attachment of each kind. Answers counts and verdicts only, never content.",
+      "endpoint": "/check-mail",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "x-privasys": {
+        "auth": "owner"
+      }
+    },
+    {
+      "name": "connect-calendar",
+      "description": "Ask the owner's phone to connect their calendar to the test connector for this app.",
+      "endpoint": "/connect-calendar",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "x-privasys": {
+        "auth": "owner"
+      }
+    },
+    {
+      "name": "check-calendar",
+      "description": "Use the calendar the owner connected: lists the calendars and the coming week. Answers counts and verdicts only, never content.",
+      "endpoint": "/check-calendar",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "x-privasys": {
+        "auth": "owner"
+      }
+    },
+    {
+      "name": "connect-files",
+      "description": "Ask the owner's phone to connect their files account to the test connector for this app.",
+      "endpoint": "/connect-files",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "x-privasys": {
+        "auth": "owner"
+      }
+    },
+    {
+      "name": "check-files",
+      "description": "Use the files account the owner connected: lists the drives and a folder, and reads one file of each kind. Answers counts and verdicts only, never content.",
+      "endpoint": "/check-files",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "x-privasys": {
+        "auth": "owner"
+      }
+    }
+  ],
+  "resources": [
+    {
+      "kind": "mail.mailbox",
+      "name": "mail",
+      "label": "Mailbox (connector check)",
+      "permissions": [
+        "read",
+        "write"
+      ]
+    },
+    {
+      "kind": "calendar.events",
+      "name": "calendar",
+      "label": "Calendar (connector check)",
+      "permissions": [
+        "read"
+      ]
+    },
+    {
+      "kind": "files.cloud",
+      "name": "files",
+      "label": "Files (connector check)",
+      "permissions": [
+        "read"
+      ]
+    }
+  ],
+  "readiness_path": "/health",
+  "status_path": "/health"
+}

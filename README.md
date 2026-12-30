@@ -80,6 +80,7 @@ image build needs no workspace.
 | `calendar/` | **Calendar Connector**: reads one calendar account (a Google sign-in over CalDAV, a Microsoft sign-in over Graph, an app password over CalDAV elsewhere, a company's own Exchange server read-only), and leaves tentative proposals (invitations are on the way). See `calendar/README.md`. |
 | `files/` | **Files Connector**: reads and searches the files in OneDrive, SharePoint or Google Drive, saves into one folder it creates, never deletes, moves or shares. See `files/README.md`. |
 | `meetings/` | **Meetings Connector**: reads the transcripts Zoom or Microsoft Teams produced for meetings the holder was in, and keeps them in the holder's own Drive. Never joins, never records. See `meetings/README.md`. |
+| `check/` | An app for the test platform that uses the connectors there the way an agent does, and answers whether they work. Not a connector. See `check/README.md`. |
 
 ## Status
 
