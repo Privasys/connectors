@@ -35,6 +35,11 @@ func TestGather(t *testing.T) {
 	if evs, err = gather(map[string]error{"main": gone}); !errors.Is(err, ErrNotFound) || evs != nil {
 		t.Fatalf("the primary is never left out: %+v %v", evs, err)
 	}
+	cals[0].Primary = false // a provider that marks none as the default
+	if evs, err = gather(map[string]error{"main": gone, "team": gone, "old": gone}); !errors.Is(err, ErrNotFound) || errors.As(err, &p) || evs != nil {
+		t.Fatalf("none opened is a failure, not an empty schedule: %+v %v", evs, err)
+	}
+	cals[0].Primary = true
 	refused := errors.New("refused")
 	if evs, err = gather(map[string]error{"old": refused}); !errors.Is(err, refused) || evs != nil {
 		t.Fatalf("any other fault fails the call: %+v %v", evs, err)

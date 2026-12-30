@@ -41,6 +41,9 @@ func Gather(cals []Calendar, read func(Calendar) ([]Event, error)) ([]Event, err
 		out = append(out, evs...)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
+	if len(unread) > 0 && len(unread) == len(cals) {
+		return nil, fmt.Errorf("%w: none of the calendars could be opened", ErrNotFound)
+	}
 	if len(unread) > 0 {
 		return out, &Partial{Unread: unread}
 	}
