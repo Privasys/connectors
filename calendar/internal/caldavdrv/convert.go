@@ -126,7 +126,7 @@ func eventFrom(e ical.Event, o object, start, end time.Time, allDay bool, instan
 	ev.Title, _ = e.Props.Text(ical.PropSummary)
 	ev.Location, _ = e.Props.Text(ical.PropLocation)
 	if desc, _ := e.Props.Text(ical.PropDescription); desc != "" {
-		r := redact.Apply(desc)
+		r := redact.Part(desc, 0, len(desc), ev.Title)
 		ev.Description, ev.Redactions = r.Text, r.Count
 	}
 	if st, err := e.Status(); err == nil && st != "" {

@@ -443,7 +443,8 @@ func (s *Server) listMessages(ctx context.Context, _ string, drv mail.Driver, bo
 	if err := web.Decode(body, &req); err != nil {
 		return nil, err
 	}
-	return drv.List(ctx, req.options())
+	page, err := drv.List(ctx, req.options())
+	return cleanPage(page), err
 }
 
 type idReq struct {
@@ -459,7 +460,8 @@ func (s *Server) getMessage(ctx context.Context, _ string, drv mail.Driver, body
 	if req.ID == "" {
 		return nil, errors.New("id is required")
 	}
-	return drv.Get(ctx, req.ID, req.MaxBytes)
+	m, err := drv.Get(ctx, req.ID, req.MaxBytes)
+	return cleanMessage(m), err
 }
 
 func (s *Server) getThread(ctx context.Context, _ string, drv mail.Driver, body json.RawMessage) (any, error) {
@@ -474,7 +476,7 @@ func (s *Server) getThread(ctx context.Context, _ string, drv mail.Driver, body 
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"messages": msgs}, nil
+	return map[string]any{"messages": cleanMessages(msgs)}, nil
 }
 
 func (s *Server) search(ctx context.Context, _ string, drv mail.Driver, body json.RawMessage) (any, error) {
@@ -488,7 +490,8 @@ func (s *Server) search(ctx context.Context, _ string, drv mail.Driver, body jso
 	if strings.TrimSpace(req.Query) == "" {
 		return nil, errors.New("query is required")
 	}
-	return drv.Search(ctx, req.Query, req.options())
+	page, err := drv.Search(ctx, req.Query, req.options())
+	return cleanPage(page), err
 }
 
 func (s *Server) listSent(ctx context.Context, _ string, drv mail.Driver, body json.RawMessage) (any, error) {
@@ -507,7 +510,7 @@ func (s *Server) listSent(ctx context.Context, _ string, drv mail.Driver, body j
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"messages": msgs, "count": len(msgs)}, nil
+	return map[string]any{"messages": cleanMessages(msgs), "count": len(msgs)}, nil
 }
 
 // labelPrefix bounds what this connector will write into someone's mailbox.

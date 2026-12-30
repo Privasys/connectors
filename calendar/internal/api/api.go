@@ -517,7 +517,7 @@ func (s *Server) listCalendars(ctx context.Context, _ string, drv cal.Driver, _ 
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"calendars": cals}, nil
+	return map[string]any{"calendars": cleanCalendars(cals)}, nil
 }
 
 type windowReq struct {
@@ -539,7 +539,7 @@ func (s *Server) listEvents(ctx context.Context, _ string, drv cal.Driver, body 
 	if err != nil {
 		return nil, err
 	}
-	return withUnread(map[string]any{"events": nonNil(evs), "from": from, "to": to}, unread), nil
+	return withUnread(map[string]any{"events": cleanEvents(evs), "from": from, "to": to}, unread), nil
 }
 
 // events reads a window and separates the calendars that had to be left out
@@ -557,17 +557,10 @@ func events(ctx context.Context, drv cal.Driver, calendar string, from, to time.
 // so an empty hour is not taken for a free one.
 func withUnread(answer map[string]any, unread []string) map[string]any {
 	if len(unread) > 0 {
-		answer["unread_calendars"] = unread
+		answer["unread_calendars"] = cleanNames(unread)
 		answer["note"] = "the provider could not open the calendars named in unread_calendars, so their events are missing from this answer; tell the user"
 	}
 	return answer
-}
-
-func nonNil(evs []cal.Event) []cal.Event {
-	if evs == nil {
-		return []cal.Event{}
-	}
-	return evs
 }
 
 func (s *Server) getEvent(ctx context.Context, _ string, drv cal.Driver, body json.RawMessage) (any, error) {
@@ -580,7 +573,8 @@ func (s *Server) getEvent(ctx context.Context, _ string, drv cal.Driver, body js
 	if strings.TrimSpace(req.ID) == "" {
 		return nil, errors.New("id is required")
 	}
-	return drv.Get(ctx, req.ID)
+	ev, err := drv.Get(ctx, req.ID)
+	return cleanEvent(ev), err
 }
 
 // search is a windowed filter: every word of the query must appear in the
@@ -611,7 +605,7 @@ func (s *Server) search(ctx context.Context, _ string, drv cal.Driver, body json
 			hits = append(hits, ev)
 		}
 	}
-	return withUnread(map[string]any{"events": hits, "from": from, "to": to}, unread), nil
+	return withUnread(map[string]any{"events": cleanEvents(hits), "from": from, "to": to}, unread), nil
 }
 
 func matches(ev cal.Event, words []string) bool {
@@ -720,7 +714,7 @@ func (s *Server) proposeEvent(ctx context.Context, _ string, drv cal.Driver, bod
 		return nil, err
 	}
 	return map[string]any{
-		"event": ev,
+		"event": cleanEvent(ev),
 		"note":  "the event is tentative and nobody has been invited; the user confirms it in their own calendar",
 	}, nil
 }
@@ -759,7 +753,8 @@ func (s *Server) updateEvent(ctx context.Context, _ string, drv cal.Driver, body
 	if p.Title == nil && p.Start == nil && p.End == nil && p.Description == nil && p.Location == nil && p.Attendees == nil {
 		return nil, errors.New("nothing to change")
 	}
-	return drv.Update(ctx, req.ID, p)
+	ev, err := drv.Update(ctx, req.ID, p)
+	return cleanEvent(ev), err
 }
 
 func (s *Server) deleteEvent(ctx context.Context, _ string, drv cal.Driver, body json.RawMessage) (any, error) {
@@ -802,7 +797,7 @@ func (s *Server) account(ctx context.Context, sub string, drv cal.Driver, _ json
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"account": a.Redacted(), "calendars": cals}, nil
+	return map[string]any{"account": a.Redacted(), "calendars": cleanCalendars(cals)}, nil
 }
 
 // describe declares which provider and product an account is, for the

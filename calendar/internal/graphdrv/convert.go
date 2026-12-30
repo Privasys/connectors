@@ -192,7 +192,8 @@ func convert(e event, calendarID, self string) cal.Event {
 		if strings.EqualFold(e.Body.ContentType, "html") {
 			text = stripHTML(text)
 		}
-		r := redact.Apply(strings.TrimSpace(text))
+		text = strings.TrimSpace(text)
+		r := redact.Part(text, 0, len(text), ev.Title)
 		ev.Description, ev.Redactions = r.Text, r.Count
 	}
 	for _, a := range e.Attendees {

@@ -75,6 +75,10 @@ type Header struct {
 	Labels    []string  `json:"labels,omitempty"`
 	HasAttach bool      `json:"has_attachments"`
 
+	// Redactions counts what the credential filter removed from a listing's
+	// subject and names. A Message has one number of its own for all of it.
+	Redactions int `json:"redactions,omitempty"`
+
 	// Repliable is false for a sender no human reads: no-reply addresses,
 	// mailing-list bounce paths, automated notifications. The triage skill
 	// must never draft to one, and the first real draft this connector's
@@ -123,6 +127,8 @@ type AttachmentData struct {
 	// Text is set when the provider hands over text itself: a message
 	// attached to a message.
 	Text string
+	// Redactions counts what the credential filter already removed from Text.
+	Redactions int
 }
 
 // Draft is a reply the user will read and send themselves. There is no Send:

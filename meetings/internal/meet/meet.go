@@ -75,6 +75,10 @@ type Meeting struct {
 	// HasRecording says a recording exists whether or not a transcript
 	// does; a meeting whose transcription is still running looks like this.
 	HasRecording bool `json:"has_recording,omitempty"`
+
+	// Redactions counts what the credential filter removed from the title
+	// and the names.
+	Redactions int `json:"redactions,omitempty"`
 }
 
 // Transcript is the provider's transcript for one meeting, as WebVTT.

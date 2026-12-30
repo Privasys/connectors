@@ -181,7 +181,7 @@ func convert(it ews.Item, calendar, self string) cal.Event {
 		}
 	}
 	if text := strings.TrimSpace(it.Body.Text); text != "" {
-		r := redact.Apply(text)
+		r := redact.Part(text, 0, len(text), ev.Title)
 		ev.Description, ev.Redactions = r.Text, r.Count
 	}
 	for _, a := range append(append([]ews.Attendee{}, it.Required...), it.Optional...) {

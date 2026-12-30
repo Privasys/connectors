@@ -61,7 +61,12 @@ func (s *Server) getAttachment(ctx context.Context, sub string, drv mail.Driver,
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"name": a.Name, "type": a.Type, "size": a.Size}
+	name := a.Name
+	removed := a.Redactions + redact.Fields(&name)
+	out := map[string]any{"name": name, "type": a.Type, "size": a.Size}
+	if removed > 0 {
+		out["redactions"] = removed
+	}
 	text := extract.Result{Text: a.Text}
 	if a.Text == "" {
 		kind, data := extract.Kind(a.Name, a.Type), a.Data
@@ -69,7 +74,7 @@ func (s *Server) getAttachment(ctx context.Context, sub string, drv mail.Driver,
 		case extract.KindText, extract.KindMarkdown, extract.KindCSV, extract.KindJSON, extract.KindHTML:
 			data = []byte(strings.ToValidUTF8(mailtext.Decode(data, "", a.Charset), "\uFFFD"))
 		}
-		text, err = slot.Text(kind, data, limit)
+		text, err = slot.Text(kind, data, maxAttachmentText+redact.Lookahead)
 		switch {
 		case errors.Is(err, extract.ErrBusy):
 			return nil, connector.Errorf(http.StatusServiceUnavailable, "%v", err)
@@ -82,11 +87,15 @@ func (s *Server) getAttachment(ctx context.Context, sub string, drv mail.Driver,
 		case err != nil:
 			return nil, err
 		}
-	} else if len(text.Text) > limit {
-		text = extract.Result{Text: strings.ToValidUTF8(text.Text[:limit], ""), Truncated: true}
 	}
-	clean := redact.Apply(text.Text)
-	out["text"], out["truncated"], out["redactions"] = clean.Text, text.Truncated, clean.Count
+	// The caller chooses the limit, so the text is read past it: a code is
+	// not told from a number when the words after it are cut off.
+	end := min(limit, len(text.Text))
+	if text.Truncated {
+		end = max(0, min(end, len(text.Text)-redact.Lookahead))
+	}
+	clean := redact.Part(text.Text, 0, end, a.Name)
+	out["text"], out["truncated"], out["redactions"] = clean.Text, end < len(text.Text), removed+clean.Count
 	if strings.TrimSpace(clean.Text) == "" {
 		out["note"] = "no text was found in it; it may be a scan or a picture"
 	} else {

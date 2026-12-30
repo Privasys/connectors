@@ -94,6 +94,8 @@ type Drive struct {
 	// Site names the SharePoint site a library belongs to.
 	Site   string `json:"site,omitempty"`
 	WebURL string `json:"web_url,omitempty"`
+	// Redactions counts what the credential filter removed from the names.
+	Redactions int `json:"redactions,omitempty"`
 }
 
 // Item is one file or folder as the agent sees it.
@@ -117,6 +119,8 @@ type Item struct {
 	Native string `json:"native,omitempty"`
 	// Children is a folder's child count, when the provider says.
 	Children int `json:"children,omitempty"`
+	// Redactions counts what the credential filter removed from the names.
+	Redactions int `json:"redactions,omitempty"`
 }
 
 // Content is a file's bytes as fetched: downloaded as they are, or exported
@@ -139,6 +143,8 @@ type Change struct {
 	Kind   string `json:"kind"`
 	Name   string `json:"name,omitempty"`
 	Folder bool   `json:"folder,omitempty"`
+	// Redactions counts what the credential filter removed from the name.
+	Redactions int `json:"redactions,omitempty"`
 }
 
 // Account is what a holder connected, with nothing secret in it.

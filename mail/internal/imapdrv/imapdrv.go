@@ -36,7 +36,6 @@ import (
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/mailtext"
 	"github.com/Privasys/connectors/sdk/dial"
-	"github.com/Privasys/connectors/sdk/redact"
 )
 
 const (
@@ -478,6 +477,16 @@ func seqRange(lo, hi uint32) []uint32 {
 	return out
 }
 
+// overfetch is how much of a body is read past what is returned of it.
+const overfetch = 4 << 10
+
+func bodyLimit(maxBytes int) int {
+	if maxBytes <= 0 {
+		return defaultBodyBytes
+	}
+	return maxBytes
+}
+
 // fetchBody reads one message's text leaf.
 //
 // NEVER BODY[TEXT]. That is a synthetic section the server assembles from
@@ -491,9 +500,8 @@ func (d *Driver) fetchBody(uid imap.UID, bs imap.BodyStructure, maxBytes int) (s
 	if path == nil {
 		return "", false
 	}
-	if maxBytes <= 0 {
-		maxBytes = defaultBodyBytes
-	}
+	// More than is returned, so that what stands at the limit is read whole.
+	maxBytes = bodyLimit(maxBytes) + overfetch
 	opts := &imap.FetchOptions{
 		UID: true,
 		BodySection: []*imap.FetchItemBodySection{{
@@ -673,9 +681,9 @@ func (d *Driver) get(id string, maxBytes int) (mail.Message, error) {
 	if m.BodyStructure != nil {
 		out.Attachments = attachments(m.BodyStructure)
 		out.HasAttach = len(out.Attachments) > 0
-		body, truncated := d.fetchBody(mid.UID, m.BodyStructure, maxBytes)
+		body, cut := d.fetchBody(mid.UID, m.BodyStructure, maxBytes)
+		clean, truncated := mailtext.Own(body, out.Subject, bodyLimit(maxBytes), cut)
 		out.Truncated = truncated
-		clean := redact.Apply(mailtext.OwnText(body))
 		out.Text = clean.Text
 		out.Redactions = clean.Count
 		if s := clean.Summary(); s != "" {
@@ -900,14 +908,13 @@ func (d *Driver) Sent(ctx context.Context, limit int, since time.Time) ([]mail.M
 			if !since.IsZero() && h.Date.Before(since) {
 				continue
 			}
-			body, _ := d.fetchBody(m.UID, m.BodyStructure, defaultBodyBytes)
-			text := mailtext.OwnText(body)
-			if text == "" {
+			body, cut := d.fetchBody(m.UID, m.BodyStructure, defaultBodyBytes)
+			clean, _ := mailtext.Own(body, h.Subject, defaultBodyBytes, cut)
+			if clean.Text == "" {
 				// Legitimately empty: a forward sent with nothing added. About
 				// one message in nine. Not an error, just not a sample.
 				continue
 			}
-			clean := redact.Apply(text)
 			out = append(out, mail.Message{Header: h, Text: clean.Text, Redactions: clean.Count})
 		}
 	}

@@ -17,13 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/mailtext"
 	"github.com/Privasys/connectors/sdk/ews"
 	"github.com/Privasys/connectors/sdk/feed"
-	"github.com/Privasys/connectors/sdk/redact"
 )
 
 const (
@@ -142,14 +140,8 @@ func message(it ews.Item, maxBytes int) mail.Message {
 	if strings.EqualFold(it.Body.Type, "HTML") {
 		body = mailtext.HTMLToText(body)
 	}
-	if len(body) > maxBytes {
-		cut := maxBytes
-		for cut > 0 && !utf8.RuneStart(body[cut]) {
-			cut--
-		}
-		body, m.Truncated = body[:cut], true
-	}
-	clean := redact.Apply(mailtext.OwnText(body))
+	clean, truncated := mailtext.Own(body, it.Subject, maxBytes, false)
+	m.Truncated = truncated
 	m.Text, m.Redactions = clean.Text, clean.Count
 	if s := clean.Summary(); s != "" {
 		m.Text = s + "\n\n" + m.Text
@@ -352,6 +344,7 @@ func (d *Driver) Attachment(ctx context.Context, id, part string) (mail.Attachme
 		if got.Message != nil {
 			m := message(*got.Message, maxAttachedMessage)
 			out.Text = "From: " + m.From.Name + " <" + m.From.Addr + ">\nSubject: " + m.Subject + "\n\n" + m.Text
+			out.Redactions = m.Redactions
 		}
 		return out, nil
 	}

@@ -363,10 +363,7 @@ func (s *Server) listDrives(ctx context.Context, _ string, drv cloud.Driver, _ j
 	if err != nil {
 		return nil, err
 	}
-	if drives == nil {
-		drives = []cloud.Drive{}
-	}
-	return map[string]any{"drives": drives}, nil
+	return map[string]any{"drives": cleanDrives(drives)}, nil
 }
 
 func (s *Server) listFolder(ctx context.Context, _ string, drv cloud.Driver, body json.RawMessage) (any, error) {
@@ -383,18 +380,11 @@ func (s *Server) listFolder(ctx context.Context, _ string, drv cloud.Driver, bod
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"items": nonNil(items)}
+	out := map[string]any{"items": cleanItems(items)}
 	if next != "" {
 		out["page"] = next
 	}
 	return out, nil
-}
-
-func nonNil(items []cloud.Item) []cloud.Item {
-	if items == nil {
-		return []cloud.Item{}
-	}
-	return items
 }
 
 func (s *Server) search(ctx context.Context, _ string, drv cloud.Driver, body json.RawMessage) (any, error) {
@@ -413,7 +403,7 @@ func (s *Server) search(ctx context.Context, _ string, drv cloud.Driver, body js
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"items": nonNil(items)}, nil
+	return map[string]any{"items": cleanItems(items)}, nil
 }
 
 // getFile is the metadata and a page of the text. What the text is depends
@@ -446,7 +436,12 @@ func (s *Server) getFile(ctx context.Context, sub string, drv cloud.Driver, body
 	if slot.Context().Err() != nil {
 		return nil, connector.Errorf(http.StatusGatewayTimeout, "the provider took too long to send this file; try again later")
 	}
-	out := map[string]any{"file": c.Item}
+	// The kind is told from the real name; the agent gets the cleaned one.
+	file := cleanItem(c.Item)
+	out := map[string]any{"file": file}
+	if file.Redactions > 0 {
+		out["redactions"] = file.Redactions
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, cloud.ErrTooLarge):
@@ -492,31 +487,39 @@ func (s *Server) getFile(ctx context.Context, sub string, drv cloud.Driver, body
 		}
 	}
 
-	whole := text.Text
-	if req.Offset > len(whole) {
-		return nil, connector.Errorf(http.StatusBadRequest, "offset %d is past the end of the text (%d bytes)", req.Offset, len(whole))
+	// What is left of a text that was cut ends before the cut: what stands
+	// there may have been cut in two.
+	whole, size := text.Text, len(text.Text)
+	if text.Truncated {
+		size = max(0, size-redact.Lookahead)
+		for size > 0 && !isRuneStart(whole[size]) {
+			size--
+		}
+	}
+	if req.Offset > size {
+		return nil, connector.Errorf(http.StatusBadRequest, "offset %d is past the end of the text (%d bytes)", req.Offset, size)
 	}
 	end := req.Offset + cloud.Page
-	if end > len(whole) {
-		end = len(whole)
+	if end > size {
+		end = size
 	}
-	for end < len(whole) && end > req.Offset && !isRuneStart(whole[end]) {
+	for end < size && end > req.Offset && !isRuneStart(whole[end]) {
 		end--
 	}
-	page := whole[req.Offset:end]
-	red := redact.Apply(page)
+	// Read with the text around the page: the caller chooses where it starts.
+	red := redact.Part(whole, req.Offset, end, c.Item.Name)
 	out["kind"] = kind
 	out["text"] = red.Text
 	out["offset"] = req.Offset
-	out["text_bytes"] = len(whole)
-	if end < len(whole) {
+	out["text_bytes"] = size
+	if end < size {
 		out["next_offset"] = end
 	}
 	if text.Truncated {
 		out["note"] = "the text was cut at 4 MB; the file holds more than is returned here"
 	}
 	if red.Count > 0 {
-		out["redactions"] = red.Count
+		out["redactions"] = file.Redactions + red.Count
 		out["redaction_note"] = red.Summary()
 	}
 	return out, nil
@@ -543,7 +546,7 @@ func (s *Server) changes(ctx context.Context, _ string, drv cloud.Driver, body j
 	if changes == nil {
 		changes = []cloud.Change{}
 	}
-	return map[string]any{"changes": changes, "cursor": cursor}, nil
+	return map[string]any{"changes": cleanChanges(changes), "cursor": cursor}, nil
 }
 
 func (s *Server) saveFile(ctx context.Context, _ string, drv cloud.Driver, body json.RawMessage) (any, error) {
@@ -573,7 +576,7 @@ func (s *Server) saveFile(ctx context.Context, _ string, drv cloud.Driver, body 
 		return nil, err
 	}
 	return map[string]any{
-		"file": it,
+		"file": cleanItem(it),
 		"note": "written under " + cloud.Folder + "/ on the user's personal drive, under a new name; nothing was replaced",
 	}, nil
 }

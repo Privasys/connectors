@@ -475,10 +475,7 @@ func (s *Server) listMeetings(ctx context.Context, _ string, drv meet.Driver, bo
 	if err != nil {
 		return nil, err
 	}
-	if ms == nil {
-		ms = []meet.Meeting{}
-	}
-	return map[string]any{"meetings": ms, "from": from, "to": to}, nil
+	return map[string]any{"meetings": cleanMeetings(ms), "from": from, "to": to}, nil
 }
 
 type transcriptReq struct {
@@ -532,16 +529,17 @@ func (s *Server) getTranscript(ctx context.Context, _ string, drv meet.Driver, b
 	page, next := pageOf(cleaned.Text, req.Offset)
 	m := t.Meeting
 	m.Participants = mergeParticipants(m, parsed)
+	m = cleanMeeting(m)
 	out := map[string]any{
 		"meeting":     m,
 		"format":      format,
-		"speakers":    nonNilStrings(parsed.Speakers()),
+		"speakers":    cleanNames(parsed.Speakers()),
 		"duration":    vtt.Clock(parsed.Duration()),
 		"text":        page,
 		"offset":      req.Offset,
 		"total_bytes": len(cleaned.Text),
 		"truncated":   next > 0,
-		"redactions":  cleaned.Count,
+		"redactions":  m.Redactions + cleaned.Count,
 	}
 	if next > 0 {
 		out["next_offset"] = next
@@ -564,13 +562,6 @@ func pageOf(text string, offset int) (string, int) {
 		cut = i + 1
 	}
 	return rest[:cut], offset + cut
-}
-
-func nonNilStrings(in []string) []string {
-	if in == nil {
-		return []string{}
-	}
-	return in
 }
 
 // mergeParticipants adds the transcript's speakers to what the provider
@@ -605,8 +596,8 @@ func (s *Server) saveTranscript(ctx context.Context, sub string, drv meet.Driver
 		return nil, err
 	}
 	return map[string]any{
-		"saved":   saved,
-		"meeting": t.Meeting,
+		"saved":   cleanSaved(saved),
+		"meeting": cleanMeeting(t.Meeting),
 		"note":    "the transcript is in the user's own Drive, under their keys; this service keeps no copy",
 	}, nil
 }
@@ -643,7 +634,13 @@ func (s *Server) changes(ctx context.Context, _ string, drv meet.Driver, body js
 			if !m.HasTranscript || !m.TranscriptAt.After(since) {
 				continue
 			}
-			found = append(found, map[string]any{"id": m.ID, "kind": "transcript_available", "title": m.Title, "start": m.Start, "transcript_at": m.TranscriptAt})
+			title := m.Title
+			change := map[string]any{"id": m.ID, "kind": "transcript_available", "start": m.Start, "transcript_at": m.TranscriptAt}
+			if n := redact.Fields(&title); n > 0 {
+				change["redactions"] = n
+			}
+			change["title"] = title
+			found = append(found, change)
 			if m.TranscriptAt.After(newest) {
 				newest = m.TranscriptAt
 			}

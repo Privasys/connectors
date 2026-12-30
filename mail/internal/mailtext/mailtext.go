@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Privasys/connectors/sdk/redact"
 	"github.com/emersion/go-message/charset"
 )
 
@@ -89,6 +90,21 @@ var (
 	forwardSep = regexp.MustCompile(`(?mi)^\s*(?:-{2,}\s*(?:Original Message|Forwarded message|Message d'origine|Ursprüngliche Nachricht)|_{5,}|-{5,})`)
 	sigSep     = regexp.MustCompile(`(?m)^-- $`)
 )
+
+// Own is what a message says itself: the sender's own words, credentials
+// taken out, at most limit bytes. body may hold more than that, and is then
+// read past the limit. cut says that body itself ends too early, in which
+// case what stands at its end is not returned: it may be half of something.
+func Own(body, subject string, limit int, cut bool) (redact.Result, bool) {
+	text := OwnText(body)
+	end := len(text)
+	// Quoted history is cut away from the end, and the end of the body with it.
+	if cut && strings.HasSuffix(strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")), strings.TrimSpace(text[max(0, len(text)-64):])) {
+		end = max(0, end-redact.Lookahead)
+	}
+	end = min(end, limit)
+	return redact.Part(text, 0, end, subject), cut || end < len(text)
+}
 
 // OwnText keeps only what the sender typed: everything before the first quoted
 // history, with the signature block removed.

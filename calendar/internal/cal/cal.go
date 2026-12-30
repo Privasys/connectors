@@ -65,6 +65,8 @@ type Calendar struct {
 	// holder's own, as far as the provider lets it be told.
 	Primary  bool `json:"primary"`
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Redactions counts what the credential filter removed from the names.
+	Redactions int `json:"redactions,omitempty"`
 }
 
 // Attendee is one participant. Status is the provider's word: "accepted",

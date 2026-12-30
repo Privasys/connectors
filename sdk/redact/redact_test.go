@@ -3,7 +3,11 @@
 
 package redact
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 // The false-negative cases. Each is a real shape of mail that carries a
 // credential an agent must never be able to read out.
@@ -94,6 +98,218 @@ func TestMultipleAndEmpty(t *testing.T) {
 	}
 	if r := Apply(""); r.Text != "" || r.Count != 0 || r.Summary() != "" {
 		t.Errorf("empty input should be inert, got %+v", r)
+	}
+}
+
+// The shapes a title takes, which are also the shapes of a short body.
+func TestRemovesCodesFromTitles(t *testing.T) {
+	cases := []struct{ in, gone string }{
+		{"123456 is your verification code", "123456"},
+		{"G-123456 is your Google verification code", "123456"},
+		{"123456 is your Booking.com code", "123456"},
+		{"123 456 is your Acme code", "456"},
+		{"ABC-123 is your Acme confirmation code", "123"},
+		{"Your code is 123456", "123456"},
+		{"Your code is 123 456", "456"},
+		{"Your code is: 123-456", "456"},
+		{"Your Acme code is 123456", "123456"},
+		{"Your code for Acme is 4821", "4821"},
+		{"code: ABC-123", "123"},
+		{"code: 123 456", "456"},
+		{"Security code: 12-34-56", "56"},
+		{"Verification code: AB12-CD34", "CD34"},
+		{"Acme code 123456", "123456"},
+		{"[Acme] Sign-in code: 482913", "482913"},
+		{"Your one-time passcode is 482913", "482913"},
+		{"123456 - your Acme code", "123456"},
+		{"Use 123456 to sign in to Acme", "123456"},
+		{"Enter 123 456 to verify your device", "456"},
+		{"Your verification code is:\n\n  **123456**\n", "123456"},
+		{"123456 est votre code de vérification", "123456"},
+		{"123 456 est votre code Acme", "456"},
+		{"Votre code est 123456", "123456"},
+		{"Votre code Acme est 123456", "123456"},
+		{"Votre code de sécurité\u00a0: 123\u202f456", "456"},
+		{"Code\u00a0: ABC-123", "123"},
+		{"Votre code à usage unique est le : 123456", "123456"},
+		{"Utilisez 123456 pour vous connecter", "123456"},
+		{"123456 ist Ihr Bestätigungscode", "123456"},
+		{"123 456 ist dein Code", "456"},
+		{"Ihr Code lautet 123456", "123456"},
+		{"Ihr Code für Acme lautet: 123-456", "456"},
+		{"Ihr Einmalcode: 123456", "123456"},
+		{"Ihr Sicherheitscode ist ABC-123", "123"},
+		{"mTAN: 482913", "482913"},
+		{"TAN: 482913", "482913"},
+		{"Verification code for Acme: 482913", "482913"},
+		{"Verification code for Booking.com is 482913", "482913"},
+		{"482913 Acme verification code", "482913"},
+		{"Your temporary password is 482913", "482913"},
+		{"Your reset PIN is 4821.", "4821"},
+		{"PIN: 4821", "4821"},
+		{"Votre mot de passe est 482913", "482913"},
+		{"Ihr Passwort lautet: ab12cd", "ab12cd"},
+		{"Your code is k3f9x2", "k3f9x2"},
+		{"Access code: ABCDEF", "ABCDEF"},
+		{"OTP: HJKLMN", "HJKLMN"},
+		{"code: QWERTY", "QWERTY"},
+		{"Your Steam Guard code: RKVBD", "RKVBD"},
+		{"Your verification code is HJKLMN", "HJKLMN"},
+		{"Your 6-digit code is 482913", "482913"},
+		{"Your verification code (valid 10 minutes): 482913", "482913"},
+		{"Your verification code, valid for 10 minutes, is 482913", "482913"},
+		{"Verification code 1: 482913", "482913"},
+		{"-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----", "lQOYBF"},
+		{"Your code is 2019", "2019"},
+		// Letters whose lower case is longer than they are.
+		{strings.Repeat("İ", 60) + " your code is 123456", "123456"},
+	}
+	for _, c := range cases {
+		s := c.in
+		if n := Fields(&s); n != 1 || contains(s, c.gone) {
+			t.Errorf("%q became %q (%d removed)", c.in, s, n)
+		}
+		// Text cleaned once is left alone the second time.
+		if again := Apply(s); again.Text != s || again.Count != 0 {
+			t.Errorf("a second pass changed %q to %q", s, again.Text)
+		}
+	}
+}
+
+func TestKeepsOrdinaryTitles(t *testing.T) {
+	for _, in := range []string{
+		"Invoice 483920 is overdue",
+		"Invoice 483920 - your promo code inside",
+		"Your invoice INV-2026-0042",
+		"Votre facture 2026-118 est disponible",
+		"Facture n° 483920 : votre code client a changé",
+		"Ihre Rechnung 483920 vom 30.12.2026",
+		"Rechnung Nr. 483920",
+		"Order 112-4839201-88 has shipped",
+		"Your order 483920 is on its way",
+		"Meeting on 2026-12-30 at 14:30",
+		"Réunion le 30-12-2026",
+		"Call me on 07700 900123",
+		"Tel. +49 30 123456",
+		"Appelez le 01 23 45 67 89",
+		"Our code of conduct is 2026",
+		"The code freeze is 2026-12-30",
+		"Your area code is 0207",
+		"Your zip code is 94105",
+		"Your promo code is SAVE2026",
+		"Error code 500123",
+		"The source code is in room 4820",
+		"The code review is done",
+		"The code of conduct is 2026",
+		"TAN WEILING",
+		"Lunch with Tan 1230",
+		"Tan Wei Ling, room 482913",
+		"OTP BANK statement",
+		"The password is case-sensitive",
+		"Your password is required by 2026-12-30",
+		"The PIN is on the back of your card",
+		"1234 people need a security code for the building",
+		"Invoice 483920 verification code",
+		"The code is written in Go",
+		"Your booking reference is ABC-123",
+		"Budget 2026 2027 for the board",
+		"Use 2 or 3 people to verify the stock",
+		"Enter building 4820 to sign the lease",
+	} {
+		s := in
+		if n := Fields(&s); n != 0 || s != in {
+			t.Errorf("%q became %q (%d removed)", in, s, n)
+		}
+	}
+}
+
+// The time grows with the text, not with its square, whatever is in it: four
+// times the text is far from sixteen times the work.
+func TestALongTextTakesNoLonger(t *testing.T) {
+	for _, unit := range []string{"code 123456 ", "code: 123456 ", "zip code 123456 ", "your code is SAVE ", "1234 - your ", "İcode is 12 ", "482913\n", "your code\n482913\n", "-----BEGIN PRIVATE KEY-----"} {
+		took := func(size int) time.Duration {
+			s := strings.Repeat(unit, size/len(unit))
+			best := time.Duration(1 << 62)
+			for range 3 {
+				start := time.Now()
+				Apply(s)
+				best = min(best, time.Since(start))
+			}
+			return best
+		}
+		short, long := took(4_000), took(16_000)
+		t.Logf("%q: %v, then %v", unit, short, long)
+		if long > 10*short+50*time.Millisecond {
+			t.Errorf("%q: %v for a text, %v for one four times as long", unit, short, long)
+		}
+	}
+}
+
+// Wherever a text is cut, no part of what is removed comes back.
+func TestNoCutSeparatesACodeFromItsLabel(t *testing.T) {
+	key := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("KKKKKKKK\n", 12) + "-----END PRIVATE KEY-----"
+	for _, c := range []struct{ secret, gone string }{
+		{"Your code is 482913 for today.", "482913"},
+		{"482 913 is your Acme verification code.", "482 913"},
+		{"Use the code below to sign in.\n\n482913\n\nThank you", "482913"},
+		{"Reset: https://acme.example/reset-password?t=482913482913 now", "482913482913"},
+		{key, "KKKKKKKK"},
+	} {
+		text := "Bonjour é " + c.secret + " é au revoir"
+		for from := 0; from <= len(text); from++ {
+			for _, size := range []int{1, 40, len(text)} {
+				got := Part(text, from, from+size, "").Text
+				for _, piece := range pieces(c.gone) {
+					if strings.Contains(strings.ReplaceAll(got, "KEY", ""), piece) {
+						t.Fatalf("%q from %d, %d bytes: %q", c.secret[:12], from, size, got)
+					}
+				}
+			}
+		}
+		// The parts one after the other are the whole, and nothing else.
+		if whole := Part(text, 0, len(text), ""); whole.Count != 1 || !strings.HasPrefix(whole.Text, "Bonjour é ") || !strings.HasSuffix(whole.Text, " é au revoir") {
+			t.Errorf("%+v", whole)
+		}
+	}
+	// A block with no end, and one with no beginning.
+	for _, s := range []string{key[:100], key[60:]} {
+		if got := Apply(s); strings.Contains(got.Text, "KKKK") || got.Count != 1 {
+			t.Errorf("%q became %q", s, got.Text)
+		}
+	}
+}
+
+// pieces is every two characters of a value: no part means no part.
+func pieces(s string) []string {
+	var out []string
+	for i := 0; i+2 <= len(s); i++ {
+		out = append(out, s[i:i+2])
+	}
+	return out
+}
+
+func TestACodeWithALineToItself(t *testing.T) {
+	for _, c := range []struct {
+		about, text string
+		want        int
+	}{
+		{"", "Use the code below to sign in.\n\n482913\n\nIt expires in 10 minutes.", 1},
+		{"", "Enter this code:\n\n  *482 913*\n", 1},
+		{"", "Voici le code ci-dessous\n482913\n", 1},
+		{"", "Ihr Einmalcode\n\nAB12CD\n", 1},
+		{"Your code", "482913", 1},
+		{"Votre code Acme", "Bonjour,\n\n482913\n\nMerci", 1},
+		{"Your Acme verification code", "Hello\n4821\n", 1},
+		{"Your promo code", "482913", 0},
+		{"Lunch", "482913", 0},
+		{"", "Total\n482913\nThank you", 0},
+		{"", "The exit of this code\n  50 200\n  10 429\n1764000600\n", 0},
+		{"", "Your code is on its way.\nOrder number:\n483920\n", 0},
+		{"", "Your code\n" + strings.Repeat("words and words\n", 60) + "482913\n", 0},
+	} {
+		if got := Part(c.text, 0, len(c.text), c.about); got.Count != c.want {
+			t.Errorf("%q / %q: %q (%d)", c.about, c.text, got.Text, got.Count)
+		}
 	}
 }
 
