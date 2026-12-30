@@ -408,3 +408,23 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// A calendar removed since the account was opened is left out and named.
+func TestACalendarTheServerCannotOpenIsNamed(t *testing.T) {
+	f := newFakeServer()
+	defer f.close()
+	f.put("/cal/me/personal/", "a.ics", vevent("UID:a", "DTSTAMP:20260101T000000Z",
+		"DTSTART:"+ts(day.Add(9*time.Hour)), "DTEND:"+ts(day.Add(10*time.Hour)), "SUMMARY:Standup"))
+	d := open(t, f)
+	f.mu.Lock()
+	delete(f.cals, "/cal/me/work/")
+	f.mu.Unlock()
+	evs, err := d.Events(ctx, "", day, day.AddDate(0, 0, 7))
+	var p *cal.Partial
+	if !errors.As(err, &p) || len(p.Unread) != 1 || p.Unread[0] != "Work" || len(evs) != 1 {
+		t.Fatalf("%+v %v", evs, err)
+	}
+	if _, err := d.Events(ctx, calendarID("/cal/me/work/"), day, day.AddDate(0, 0, 7)); !errors.Is(err, cal.ErrNotFound) {
+		t.Fatalf("asked for by name, it is an error: %v", err)
+	}
+}

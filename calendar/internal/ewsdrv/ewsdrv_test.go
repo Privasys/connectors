@@ -15,8 +15,9 @@ import (
 )
 
 type calendar struct {
-	ids  string
-	last string
+	ids     string
+	last    string
+	missing string // a folder that is listed, and not found when opened
 }
 
 const meeting = `<t:CalendarItem><t:ItemId Id="e1" ChangeKey="k1"/><t:Subject>Board</t:Subject><t:Body BodyType="Text">Agenda</t:Body>` +
@@ -38,6 +39,9 @@ func (c *calendar) answer(op, req string) string {
 		return ewstest.OK(op, `<m:RootFolder><t:Folders><t:CalendarFolder><t:FolderId Id="main"/><t:DisplayName>Calendar</t:DisplayName></t:CalendarFolder>`+
 			`<t:CalendarFolder><t:FolderId Id="team"/><t:DisplayName>Team</t:DisplayName></t:CalendarFolder></t:Folders></m:RootFolder>`)
 	case "FindItem":
+		if c.missing != "" && strings.Contains(req, `"`+c.missing+`"`) {
+			return ewstest.Error(op, "ErrorItemNotFound")
+		}
 		return ewstest.OK(op, `<m:RootFolder IncludesLastItemInRange="`+c.last+`"><t:Items>`+c.ids+`</t:Items></m:RootFolder>`)
 	case "GetItem":
 		out := ""
@@ -130,5 +134,19 @@ func TestEveryChangeIsRefused(t *testing.T) {
 		if !errors.Is(err, cal.ErrReadOnly) {
 			t.Errorf("%v", err)
 		}
+	}
+}
+
+func TestACalendarExchangeCannotOpenIsNamed(t *testing.T) {
+	d, c := open(t)
+	c.missing = "team"
+	from := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	evs, err := d.Events(context.Background(), "", from, from.Add(72*time.Hour))
+	var p *cal.Partial
+	if !errors.As(err, &p) || len(p.Unread) != 1 || p.Unread[0] != "Team" || len(evs) != 2 {
+		t.Fatalf("%+v %v", evs, err)
+	}
+	if _, err := d.Events(context.Background(), "team", from, from.Add(time.Hour)); !errors.Is(err, cal.ErrNotFound) {
+		t.Fatalf("asked for by name, it is an error: %v", err)
 	}
 }

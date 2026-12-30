@@ -124,11 +124,12 @@ func Calendar(ctx context.Context, c *Caller) []Step {
 	out := []Step{passed("list calendars", "%d found", len(cals.Calendars))}
 	var evs struct {
 		Events []struct{} `json:"events"`
+		Unread []struct{} `json:"unread_calendars"`
 	}
 	if err := c.call(ctx, "list_events", nil, &evs); err != nil {
 		return append(out, failed("list the coming week", err))
 	}
-	return append(out, passed("list the coming week", "%d events", len(evs.Events)))
+	return append(out, passed("list the coming week", "%d events, %d calendars the provider could not open", len(evs.Events), len(evs.Unread)))
 }
 
 // Files lists the drives and the top of the first one, and reads one file of

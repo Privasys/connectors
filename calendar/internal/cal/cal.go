@@ -161,7 +161,8 @@ type Driver interface {
 	Calendars(ctx context.Context) ([]Calendar, error)
 
 	// Events returns the occurrences in [from, to) on one calendar, or on
-	// all when calendar is empty, soonest first.
+	// all when calendar is empty, soonest first. A *Partial error comes with
+	// the events when some calendars had to be left out (Gather).
 	Events(ctx context.Context, calendar string, from, to time.Time) ([]Event, error)
 
 	Get(ctx context.Context, id string) (Event, error)

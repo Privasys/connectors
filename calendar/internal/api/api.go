@@ -535,11 +535,32 @@ func (s *Server) listEvents(ctx context.Context, _ string, drv cal.Driver, body 
 	if err != nil {
 		return nil, err
 	}
-	evs, err := drv.Events(ctx, req.Calendar, from, to)
+	evs, unread, err := events(ctx, drv, req.Calendar, from, to)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"events": nonNil(evs), "from": from, "to": to}, nil
+	return withUnread(map[string]any{"events": nonNil(evs), "from": from, "to": to}, unread), nil
+}
+
+// events reads a window and separates the calendars that had to be left out
+// from a fault.
+func events(ctx context.Context, drv cal.Driver, calendar string, from, to time.Time) ([]cal.Event, []string, error) {
+	evs, err := drv.Events(ctx, calendar, from, to)
+	var partial *cal.Partial
+	if errors.As(err, &partial) {
+		return evs, partial.Unread, nil
+	}
+	return evs, nil, err
+}
+
+// withUnread says in the answer itself which calendars are missing from it,
+// so an empty hour is not taken for a free one.
+func withUnread(answer map[string]any, unread []string) map[string]any {
+	if len(unread) > 0 {
+		answer["unread_calendars"] = unread
+		answer["note"] = "the provider could not open the calendars named in unread_calendars, so their events are missing from this answer; tell the user"
+	}
+	return answer
 }
 
 func nonNil(evs []cal.Event) []cal.Event {
@@ -580,7 +601,7 @@ func (s *Server) search(ctx context.Context, _ string, drv cal.Driver, body json
 	if err != nil {
 		return nil, err
 	}
-	evs, err := drv.Events(ctx, req.Calendar, from, to)
+	evs, unread, err := events(ctx, drv, req.Calendar, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -590,7 +611,7 @@ func (s *Server) search(ctx context.Context, _ string, drv cal.Driver, body json
 			hits = append(hits, ev)
 		}
 	}
-	return map[string]any{"events": hits, "from": from, "to": to}, nil
+	return withUnread(map[string]any{"events": hits, "from": from, "to": to}, unread), nil
 }
 
 func matches(ev cal.Event, words []string) bool {
@@ -623,11 +644,11 @@ func (s *Server) freeBusy(ctx context.Context, _ string, drv cal.Driver, body js
 	if err != nil {
 		return nil, err
 	}
-	evs, err := drv.Events(ctx, "", from, to)
+	evs, unread, err := events(ctx, drv, "", from, to)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"busy": busyIntervals(evs, from, to), "from": from, "to": to}, nil
+	return withUnread(map[string]any{"busy": busyIntervals(evs, from, to), "from": from, "to": to}, unread), nil
 }
 
 func busyIntervals(evs []cal.Event, from, to time.Time) []cal.Busy {

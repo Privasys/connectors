@@ -280,3 +280,24 @@ func TestRecurrenceText(t *testing.T) {
 		}
 	}
 }
+
+// Graph lists a calendar it then does not open. The others are still read,
+// and the answer names the one left out.
+func TestACalendarGraphCannotOpenIsNamed(t *testing.T) {
+	g := newFakeGraph(t)
+	d := open(t, g)
+	ctx, week := context.Background(), day.AddDate(0, 0, 7)
+	g.missing = "cal-2"
+	evs, err := d.Events(ctx, "", day, week)
+	var p *cal.Partial
+	if !errors.As(err, &p) || len(p.Unread) != 1 || p.Unread[0] != "Birthdays" || len(evs) != 2 {
+		t.Fatalf("%+v %v", evs, err)
+	}
+	if _, err := d.Events(ctx, "cal-2", day, week); !errors.Is(err, cal.ErrNotFound) {
+		t.Fatalf("asked for by name, it is an error: %v", err)
+	}
+	g.missing = "cal-1"
+	if _, err := d.Events(ctx, "", day, week); !errors.Is(err, cal.ErrNotFound) {
+		t.Fatalf("the primary is never left out: %v", err)
+	}
+}

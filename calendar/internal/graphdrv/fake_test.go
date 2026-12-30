@@ -31,7 +31,8 @@ type fakeGraph struct {
 	requests []string // "METHOD path", for assertions
 	prefers  []string
 	seq      int
-	gone     bool // the next delta call answers 410
+	gone     bool   // the next delta call answers 410
+	missing  string // a calendar that is listed, and answers 404 when opened
 }
 
 func newFakeGraph(t *testing.T) *fakeGraph {
@@ -93,6 +94,10 @@ func newFakeGraph(t *testing.T) *fakeGraph {
 	})
 	mux.HandleFunc("GET /v1.0/me/calendars/{cal}/calendarView", func(w http.ResponseWriter, r *http.Request) {
 		if !g.auth(w, r) {
+			return
+		}
+		if r.PathValue("cal") == g.missing {
+			http.Error(w, `{"error":{"code":"ErrorItemNotFound","message":"The specified object was not found in the store."}}`, http.StatusNotFound)
 			return
 		}
 		q := r.URL.Query()

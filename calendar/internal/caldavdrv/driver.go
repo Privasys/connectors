@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"sort"
 	"strings"
 	"time"
 
@@ -66,28 +65,36 @@ func (d *Driver) Events(ctx context.Context, calendarID string, from, to time.Ti
 	if to.Sub(from) > cal.MaxWindow {
 		return nil, fmt.Errorf("the window is longer than %d days; ask for less", int(cal.MaxWindow.Hours()/24))
 	}
-	var cals []calendar
-	if strings.TrimSpace(calendarID) == "" {
-		cals = d.cals
-	} else {
+	view := func(c calendar) ([]cal.Event, error) {
+		objs, err := d.query(ctx, c.path, from, to)
+		if err != nil {
+			if statusOf(err) == http.StatusNotFound {
+				err = fmt.Errorf("%w: %v", cal.ErrNotFound, err)
+			}
+			return nil, fmt.Errorf("calendar %q: %w", c.name, err)
+		}
+		var out []cal.Event
+		for _, o := range objs {
+			out = append(out, occurrences(o, from, to, d.cfg.User)...)
+		}
+		return out, nil
+	}
+	cals := d.cals
+	if strings.TrimSpace(calendarID) != "" {
 		c, err := d.find(calendarID)
 		if err != nil {
 			return nil, err
 		}
+		c.primary = true // named, so never left out
 		cals = []calendar{c}
 	}
-	var out []cal.Event
-	for _, c := range cals {
-		objs, err := d.query(ctx, c.path, from, to)
-		if err != nil {
-			return nil, fmt.Errorf("calendar %q: %w", c.name, err)
-		}
-		for _, o := range objs {
-			out = append(out, occurrences(o, from, to, d.cfg.User)...)
-		}
+	list := make([]cal.Calendar, len(cals))
+	byID := make(map[string]calendar, len(cals))
+	for i, c := range cals {
+		list[i] = cal.Calendar{ID: c.path, Name: c.name, Primary: c.primary}
+		byID[c.path] = c
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
-	return out, nil
+	return cal.Gather(list, func(c cal.Calendar) ([]cal.Event, error) { return view(byID[c.ID]) })
 }
 
 // query is one time-range REPORT.

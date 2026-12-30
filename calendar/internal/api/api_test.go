@@ -51,6 +51,7 @@ type fakeDriver struct {
 	proposed []cal.Proposal
 	deleted  []string
 	closed   bool
+	unread   []string // calendars the provider could not open
 }
 
 func newFakeDriver(cfg caldavdrv.Config) *fakeDriver {
@@ -72,6 +73,9 @@ func (f *fakeDriver) Events(_ context.Context, _ string, from, to time.Time) ([]
 		if ev.Start.Before(to) && ev.End.After(from) {
 			out = append(out, ev)
 		}
+	}
+	if f.unread != nil {
+		return out, &cal.Partial{Unread: f.unread}
 	}
 	return out, nil
 }
@@ -518,6 +522,37 @@ func TestSetupBranchesOnWhoHostsTheAddress(t *testing.T) {
 		code, got, body := ask(user)
 		if code != http.StatusPreconditionRequired || got.Elicit.Schema.Properties["password"] == nil || got.Elicit.Schema.Properties["grant"] != nil {
 			t.Fatalf("%s: %d %s", user, code, body)
+		}
+	}
+}
+
+// An answer that is missing a calendar says so, on every tool that reads a
+// window: an hour with nothing in it must not pass for a free one.
+func TestAMissingCalendarIsSaidInTheAnswer(t *testing.T) {
+	r := newRig(t, true)
+	r.connect(t, "u1")
+	window := `"from":"2026-10-05T10:00:00Z","to":"2026-10-05T20:00:00Z"`
+	calls := map[string]string{"list_events": "{" + window + "}", "search": `{"query":"board",` + window + "}", "free_busy": "{" + window + "}"}
+	ask := func(tool string) (int, []string, string) {
+		w := r.call(t, "u1", tool, calls[tool])
+		var got struct {
+			Unread []string `json:"unread_calendars"`
+			Note   string   `json:"note"`
+		}
+		decode(t, w, &got)
+		return w.Code, got.Unread, got.Note
+	}
+	for tool := range calls {
+		if code, unread, note := ask(tool); code != http.StatusOK || unread != nil || note != "" {
+			t.Fatalf("%s, nothing missing: %d %v %q", tool, code, unread, note)
+		}
+	}
+	for _, d := range r.drivers {
+		d.unread = []string{"Old team"}
+	}
+	for tool := range calls {
+		if code, unread, note := ask(tool); code != http.StatusOK || len(unread) != 1 || unread[0] != "Old team" || note == "" {
+			t.Fatalf("%s, one missing: %d %v %q", tool, code, unread, note)
 		}
 	}
 }

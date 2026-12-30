@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 
@@ -56,29 +55,18 @@ func (d *Driver) Events(ctx context.Context, calendar string, from, to time.Time
 	if to.Sub(from) > cal.MaxWindow {
 		return nil, fmt.Errorf("the window is longer than %d days", int(cal.MaxWindow.Hours()/24))
 	}
-	var ids []string
-	if calendar != "" {
-		ids = []string{calendar}
-	} else {
-		cals, err := d.Calendars(ctx)
-		if err != nil {
+	// A calendar named by the caller is never left out.
+	cals := []cal.Calendar{{ID: calendar, Primary: true}}
+	if calendar == "" {
+		var err error
+		if cals, err = d.Calendars(ctx); err != nil {
 			return nil, err
-		}
-		for _, c := range cals {
-			ids = append(ids, c.ID)
 		}
 	}
 	rules := map[string]string{}
-	var out []cal.Event
-	for _, id := range ids {
-		evs, err := d.view(ctx, id, from, to, rules)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, evs...)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
-	return out, nil
+	return cal.Gather(cals, func(c cal.Calendar) ([]cal.Event, error) {
+		return d.view(ctx, c.ID, from, to, rules)
+	})
 }
 
 // view is one calendar's view of the window.

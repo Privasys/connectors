@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"sort"
 	"strings"
 	"time"
 
@@ -103,39 +102,40 @@ func (d *Driver) Events(ctx context.Context, calendar string, from, to time.Time
 	if to.Sub(from) > cal.MaxWindow {
 		return nil, fmt.Errorf("the window is longer than %d days", int(cal.MaxWindow.Hours()/24))
 	}
-	calendars := []string{calendar}
+	// A calendar named by the caller is never left out.
+	cals := []cal.Calendar{{ID: calendar, Primary: true}}
 	if calendar == "" {
-		cals, err := d.Calendars(ctx)
-		if err != nil {
+		var err error
+		if cals, err = d.Calendars(ctx); err != nil {
 			return nil, err
 		}
-		calendars = calendars[:0]
-		for _, c := range cals {
-			calendars = append(calendars, c.ID)
-		}
 	}
-	var out []cal.Event
-	for _, id := range calendars {
-		ids, err := d.c.CalendarView(ctx, ews.Folder{ID: id}, from, to)
-		if err != nil {
-			return nil, known(err)
-		}
-		if len(ids) == 0 {
-			continue
-		}
-		raw := make([]string, len(ids))
-		for i := range ids {
-			raw[i] = ids[i].ID
-		}
-		items, _, err := d.c.GetItems(ctx, raw, eventFields)
-		if err != nil {
-			return nil, known(err)
-		}
-		for _, it := range items {
-			out = append(out, convert(it, id, d.c.Mailbox()))
-		}
+	return cal.Gather(cals, func(c cal.Calendar) ([]cal.Event, error) {
+		return d.view(ctx, c.ID, from, to)
+	})
+}
+
+// view is one calendar's view of the window.
+func (d *Driver) view(ctx context.Context, calendar string, from, to time.Time) ([]cal.Event, error) {
+	ids, err := d.c.CalendarView(ctx, ews.Folder{ID: calendar}, from, to)
+	if err != nil {
+		return nil, known(err)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	raw := make([]string, len(ids))
+	for i := range ids {
+		raw[i] = ids[i].ID
+	}
+	items, _, err := d.c.GetItems(ctx, raw, eventFields)
+	if err != nil {
+		return nil, known(err)
+	}
+	out := make([]cal.Event, 0, len(items))
+	for _, it := range items {
+		out = append(out, convert(it, calendar, d.c.Mailbox()))
+	}
 	return out, nil
 }
 
