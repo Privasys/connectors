@@ -814,3 +814,40 @@ func TestACallNamingItsCapabilityActsForTheGrantsHolder(t *testing.T) {
 		t.Fatalf("an unknown grant id: %d %s", w.Code, w.Body)
 	}
 }
+
+// After a restart the agent is told exactly which call mends it; after a
+// revoke it is told not to ask; and an app naming another app's capability
+// gets the same answer as for one that never existed.
+func TestACapabilityNoLongerHeldSaysWhatToCall(t *testing.T) {
+	r := newRig(t, true)
+	r.connect(t, "user-1", "u@example.com")
+	id := r.mint(t, "user-1", []string{"read"})
+	call := func(app, gid string) *httptest.ResponseRecorder {
+		return r.do(http.MethodPost, "/tools/read_thing",
+			map[string]string{caller.GrantHeader: gid, caller.PeerAppHeader: app}, `{}`)
+	}
+	other, never := call(otherApp, id), call(otherApp, "nope")
+	if other.Code != never.Code || other.Body.String() != never.Body.String() {
+		t.Fatalf("an app can tell another app's capability exists: %s / %s", other.Body, never.Body)
+	}
+
+	if _, err := r.svc.Grants().Revoke(context.Background(), "user-1", id); err != nil {
+		t.Fatal(err)
+	}
+	if b := call(testApp, id).Body.String(); !strings.Contains(b, `"revoked":true`) || strings.Contains(b, "needs_holder") {
+		t.Fatalf("a revoked capability must not send the agent to ask again: %s", b)
+	}
+	if b := call(otherApp, id).Body.String(); b != never.Body.String() {
+		t.Fatalf("another app can tell the capability was revoked: %s", b)
+	}
+
+	if err := r.svc.Close(); err != nil { // what a restart leaves
+		t.Fatal(err)
+	}
+	b := call(testApp, id).Body.String()
+	for _, want := range []string{"request_access", "ask_again true", `"needs_holder":true`} {
+		if !strings.Contains(b, want) {
+			t.Fatalf("the refusal does not say %q: %s", want, b)
+		}
+	}
+}

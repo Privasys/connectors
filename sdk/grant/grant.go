@@ -249,6 +249,11 @@ type Store interface {
 	// an identifier it would have to share with this service. ErrNoGrant or
 	// ErrExpired otherwise.
 	ByID(ctx context.Context, id string) (userSub string, g Grant, err error)
+	// RevokedID says a holder revoked this grant id, asked by the app it was
+	// issued to. Any other app gets false, the answer for an id that never
+	// existed: whether an id exists is not something to confirm to an app
+	// that does not hold it.
+	RevokedID(ctx context.Context, subject, id string) bool
 	// Close forgets every grant of every holder; the store stays usable.
 	Close() error
 }
@@ -262,13 +267,13 @@ var ErrGone = errors.New("the capability was already revoked")
 // their phone and the credential comes back with the capability.
 type Memory struct {
 	mu      sync.Mutex
-	by      map[string][]Grant         // userSub -> grants
-	gone    map[string]map[string]bool // userSub -> ids this holder revoked
-	revoked map[string]map[string]bool // userSub -> app+account the holder revoked, until approved again
+	by      map[string][]Grant           // userSub -> grants
+	gone    map[string]map[string]string // userSub -> ids this holder revoked -> the app each was issued to
+	revoked map[string]map[string]bool   // userSub -> app+account the holder revoked, until approved again
 }
 
 func NewMemory() *Memory {
-	return &Memory{by: map[string][]Grant{}, gone: map[string]map[string]bool{}, revoked: map[string]map[string]bool{}}
+	return &Memory{by: map[string][]Grant{}, gone: map[string]map[string]string{}, revoked: map[string]map[string]bool{}}
 }
 
 func (m *Memory) Mint(_ context.Context, userSub string, g Grant) (Grant, error) {
@@ -381,12 +386,12 @@ func (m *Memory) Revoke(_ context.Context, userSub, id string) (Grant, error) {
 	}
 	m.by[userSub] = kept
 	if gone == nil {
-		if m.gone[userSub][id] {
+		if _, ok := m.gone[userSub][id]; ok {
 			return Grant{}, ErrGone
 		}
 		return Grant{}, ErrNoGrant
 	}
-	m.remember(userSub, id)
+	m.remember(userSub, id, gone.Subject)
 	return *gone, nil
 }
 
@@ -401,9 +406,9 @@ func accountKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) 
 // the same one can be told from a revoke of something that was never theirs.
 // Bounded: the ids are only there to answer 410 rather than 404 to a wallet
 // that retried, and a holder does not revoke a thousand times.
-func (m *Memory) remember(userSub, id string) {
+func (m *Memory) remember(userSub, id, subject string) {
 	if m.gone[userSub] == nil {
-		m.gone[userSub] = map[string]bool{}
+		m.gone[userSub] = map[string]string{}
 	}
 	if len(m.gone[userSub]) >= goneKept {
 		for k := range m.gone[userSub] {
@@ -411,7 +416,7 @@ func (m *Memory) remember(userSub, id string) {
 			break
 		}
 	}
-	m.gone[userSub][id] = true
+	m.gone[userSub][id] = subject
 }
 
 func (m *Memory) Revoked(_ context.Context, userSub, subject, account string) bool {
@@ -429,6 +434,20 @@ func (m *Memory) Revoked(_ context.Context, userSub, subject, account string) bo
 	return false
 }
 
+func (m *Memory) RevokedID(_ context.Context, subject, id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if subject == "" || id == "" {
+		return false
+	}
+	for _, ids := range m.gone {
+		if s, ok := ids[id]; ok {
+			return s == subject
+		}
+	}
+	return false
+}
+
 // goneKept bounds the revoked ids remembered per holder.
 const goneKept = 64
 
@@ -438,7 +457,7 @@ func (m *Memory) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.by = map[string][]Grant{}
-	m.gone = map[string]map[string]bool{}
+	m.gone = map[string]map[string]string{}
 	m.revoked = map[string]map[string]bool{}
 	return nil
 }

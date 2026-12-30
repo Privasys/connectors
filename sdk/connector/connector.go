@@ -373,9 +373,19 @@ func (s *Service[T]) tool(m *http.ServeMux, path string, need grant.Permission, 
 		if gid := caller.GrantID(r); gid != "" {
 			holder, g, err := s.Grants().ByID(r.Context(), gid)
 			app := caller.App(r)
-			if err != nil || app == "" || g.Subject != app {
-				web.WriteErr(w, http.StatusForbidden,
-					"this capability is not live for the calling app; ask the holder's device again")
+			switch {
+			case app == "":
+				web.WriteErr(w, http.StatusForbidden, noCallingApp)
+				return
+			case err != nil && s.Grants().RevokedID(r.Context(), app, gid):
+				s.RevokedRefusal(w, "")
+				return
+			case err != nil || g.Subject != app:
+				// Unknown, lapsed, or another app's: one answer for all
+				// three, so an app learns nothing about an id it does not
+				// hold. Unknown is the ordinary case: a restart forgets
+				// every capability.
+				s.capabilityGone(w)
 				return
 			}
 			sub = holder

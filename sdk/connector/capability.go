@@ -36,7 +36,7 @@ func (s *Service[T]) Authorise(r *http.Request, sub, account string, need grant.
 	}
 	app := caller.App(r)
 	if app == "" {
-		return errors.New("this call arrives with no verified calling app; the runtime must vouch for one")
+		return errors.New(noCallingApp)
 	}
 	g, err := s.Grants().Find(r.Context(), sub, app, account)
 	if err != nil {
@@ -129,6 +129,29 @@ func (s *Service[T]) CredentialNeeded(w http.ResponseWriter, account string) {
 		body["account"] = account
 	}
 	web.WriteJSON(w, http.StatusForbidden, body)
+}
+
+// noCallingApp refuses a call whose peer the runtime did not vouch for.
+const noCallingApp = "this call arrives with no verified calling app; the runtime must vouch for one"
+
+// capabilityGone answers a call that names a capability this service does
+// not hold for the calling app: after a restart, that is every one of them.
+//
+// The agent has to know what to call. Told only to "ask the holder's device
+// again", one offered the user four invented repair steps instead
+// (2026-12-30), and a plain request_access would have said "already
+// approved". So the sentence names the call, its arguments and who agrees
+// first, and needs_holder lets a harness act without reading it.
+func (s *Service[T]) capabilityGone(w http.ResponseWriter) {
+	web.WriteJSON(w, http.StatusForbidden, map[string]any{
+		"error": "this service no longer holds the user's approval for this assistant to use their " + s.o.Resource + ": " +
+			"it keeps approvals in memory only, and a restart forgets them. Nothing is wrong with the user's app or account, " +
+			"so do not suggest restarting, updating or changing settings. Offer to send the approval request again, and if they agree " +
+			"(asking you to use their " + s.o.Resource + " is agreement), call request_access for their " + s.o.Kind +
+			" resource WITH ask_again true: their device's record still says approved, so without ask_again nothing is sent. " +
+			"Then tell them to approve it on their device, and retry this call once they have",
+		"needs_holder": true,
+	})
 }
 
 func permsText(ps []grant.Permission) string {
