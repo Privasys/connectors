@@ -76,6 +76,13 @@ func Domain(address string) string {
 	return address[at+1:]
 }
 
+// Public says the address is at a provider's own public domain, where nobody
+// runs a server of their own.
+func (r *Resolver) Public(address string) bool {
+	d := Domain(address)
+	return googleDomains[d] || microsoftDomains[d]
+}
+
 // Of says who hosts the address. The MX lookup is bounded to three seconds
 // and a failure is Other: a slow resolver must not hold the holder's
 // approval screen, and "somewhere else" is the honest answer for a domain

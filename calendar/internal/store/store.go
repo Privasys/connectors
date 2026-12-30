@@ -25,6 +25,7 @@ const (
 	ProviderCalDAV    = "caldav"    // basic auth with an app password
 	ProviderGoogle    = "google"    // Google's CalDAV with an OAuth bearer, refreshed from the kept token
 	ProviderMicrosoft = "microsoft" // Microsoft Graph with an OAuth bearer, likewise
+	ProviderExchange  = "exchange"  // a company's own Exchange server, over its web services, read-only
 )
 
 // Account is one connected calendar account.
@@ -43,6 +44,11 @@ type Account struct {
 	User      string    `json:"user"`
 	Secret    string    `json:"-"`
 	LinkedAt  time.Time `json:"linked_at"`
+
+	// SignInName is the name a company's Exchange server knows the holder
+	// by, and AllowBasic their word that it may be sent the password itself.
+	SignInName string `json:"-"`
+	AllowBasic bool   `json:"-"`
 
 	// Never serialised, whatever asks: Redacted is belt and braces.
 	RefreshToken string    `json:"-"`

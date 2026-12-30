@@ -431,7 +431,7 @@ func TestPasswordSetupProvesAgainstTheServerFound(t *testing.T) {
 		t.Fatalf("a refused password: %d %s", w.Code, w.Body)
 	}
 	w = r.do(http.MethodPost, "/v1/capabilities", asHolder("h"), mintBody(map[string]any{"user": "me@example.org", "password": "unreachable"}))
-	if w.Code != http.StatusPreconditionRequired || !strings.Contains(w.Body.String(), `"CalDAV server"`) || !strings.Contains(w.Body.String(), "https://caldav.example.org/") {
+	if w.Code != http.StatusPreconditionRequired || !strings.Contains(w.Body.String(), `"Calendar server"`) || !strings.Contains(w.Body.String(), "https://caldav.example.org/") {
 		t.Fatalf("no server reached is one more question naming what was tried: %d %s", w.Code, w.Body)
 	}
 	if strings.Contains(w.Body.String(), "unreachable") {

@@ -10,8 +10,9 @@ require (
 )
 
 require (
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
-	golang.org/x/text v0.14.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 // The sdk is built from this repository, beside the connector, never from a

@@ -74,16 +74,16 @@ image build needs no workspace.
 
 | Path | What |
 |---|---|
-| `sdk/` | The shell. `connector` (the service: routes, the tool wrapper, the refusals), `holder` (who decides), `caller` (who acts, which app), `grant` (the capability), `credential` (the in-memory store, generic over the connector's shape), `configure` (configure-then-freeze, the digest, the extensions route), `mcp` (the catalogue from the embedded manifest), `feed` (the change-feed contract, park and poll), `oauth` (the sign-in with the wallet holding the browser), `provider` (who hosts an address: the providers' own domains, then MX), `redact`, `extract` (a document's text: docx, xlsx, pptx, pdf, html), `vtt` (captions to text), `drive` and `broker` (writing into the holder's own Drive, and asking for the folder), `web`. |
-| `mail/` | **Mail Connector**: reads one mailbox for one attested agent under a capability the holder approved, and drafts replies (sending is on the way). IMAP everywhere: a sign-in at Google or Microsoft (XOAUTH2), an app password only for a provider reached directly. See `mail/README.md`. |
+| `sdk/` | The shell. `connector` (the service: routes, the tool wrapper, the refusals), `holder` (who decides), `caller` (who acts, which app), `grant` (the capability), `credential` (the in-memory store, generic over the connector's shape), `configure` (configure-then-freeze, the digest, the extensions route), `mcp` (the catalogue from the embedded manifest), `feed` (the change-feed contract, park and poll), `oauth` (the sign-in with the wallet holding the browser), `provider` (who hosts an address: the providers' own domains, then MX), `redact`, `ews` (a read-only client for a company's own Exchange server), `extract` (a document's text: docx, xlsx, pptx, pdf, html), `vtt` (captions to text), `drive` and `broker` (writing into the holder's own Drive, and asking for the folder), `web`. |
+| `mail/` | **Mail Connector**: reads one mailbox for one attested agent under a capability the holder approved, and drafts replies (sending is on the way). IMAP everywhere: a sign-in at Google or Microsoft (XOAUTH2), an app password only for a provider reached directly; a company's own Exchange server over EWS, read-only. See `mail/README.md`. |
 | `mail/cmd/imap-spike/` | The throwaway harness that answered the questions the connector could not be designed without. Kept, because its findings are still the reason the driver looks the way it does. |
-| `calendar/` | **Calendar Connector**: reads one calendar account (a Google sign-in over CalDAV, a Microsoft sign-in over Graph, an app password over CalDAV elsewhere), and leaves tentative proposals (invitations are on the way). See `calendar/README.md`. |
+| `calendar/` | **Calendar Connector**: reads one calendar account (a Google sign-in over CalDAV, a Microsoft sign-in over Graph, an app password over CalDAV elsewhere, a company's own Exchange server read-only), and leaves tentative proposals (invitations are on the way). See `calendar/README.md`. |
 | `files/` | **Files Connector**: reads and searches the files in OneDrive, SharePoint or Google Drive, saves into one folder it creates, never deletes, moves or shares. See `files/README.md`. |
 | `meetings/` | **Meetings Connector**: reads the transcripts Zoom or Microsoft Teams produced for meetings the holder was in, and keeps them in the holder's own Drive. Never joins, never records. See `meetings/README.md`. |
 
 ## Status
 
-**The Mail Connector is deployed and running.** It serves its eleven tools,
+**The Mail Connector is deployed and running.** Its tools were
 exercised end to end against a real 42,000-message mailbox: list, read,
 thread, search, sent, labels, mark read, drafts, and the change feed. The
 mailbox is connected on the wallet's approval screen: the credential is proved
@@ -105,6 +105,9 @@ Gmail and Exchange Online, CalDAV and Graph calendars, Google Drive and Graph
 files, Zoom and Teams transcripts) are tested against fakes of each provider;
 their first runs against the real ones are next. Each connector's README says
 exactly what its tests cover.
+
+Mailboxes and calendars on a company's own Exchange server are in the code and
+not in the deployed release. They have only been run against a fake server.
 
 Not built yet:
 

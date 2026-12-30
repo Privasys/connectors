@@ -9,7 +9,10 @@ require (
 	github.com/teambition/rrule-go v1.8.2
 )
 
-require golang.org/x/oauth2 v0.37.0 // indirect
+require (
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/oauth2 v0.37.0 // indirect
+)
 
 // The sdk is built from this repository, beside the connector, never from a
 // published version: what the shell does is part of what this image is

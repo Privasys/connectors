@@ -32,7 +32,7 @@ func offlineDiscovery(t *testing.T) {
 
 // offlineProvider answers who hosts an address from the well-known table
 // alone, never from DNS.
-func offlineProvider(s *Server) { s.who = &provider.Resolver{} }
+func offlineProvider(s *Server) { s.who, s.finder = &provider.Resolver{}, nil }
 
 // acceptingMailbox stands in for every mailbox: it opens for whatever it is
 // offered and records the config it was opened with, so a test can see how
@@ -218,7 +218,7 @@ func TestMintWithSetupConnectsFirst(t *testing.T) {
 	}
 
 	w = mintWith(t, s, "holder-1", map[string]any{"user": "me@nowhere.invalid", "password": "pw"})
-	if w.Code != http.StatusPreconditionRequired || !strings.Contains(w.Body.String(), `"IMAP server"`) || !strings.Contains(w.Body.String(), "imap.nowhere.invalid:993") {
+	if w.Code != http.StatusPreconditionRequired || !strings.Contains(w.Body.String(), `"Mail server"`) || !strings.Contains(w.Body.String(), "imap.nowhere.invalid:993") {
 		t.Fatalf("a server nobody can find is one more question, naming what was tried: %d %s", w.Code, w.Body)
 	}
 	if strings.Contains(w.Body.String(), "pw") {

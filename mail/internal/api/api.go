@@ -30,6 +30,7 @@ import (
 
 	manifest "github.com/Privasys/connectors/mail"
 	"github.com/Privasys/connectors/mail/internal/config"
+	"github.com/Privasys/connectors/mail/internal/ewsdrv"
 	"github.com/Privasys/connectors/mail/internal/imapdrv"
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/store"
@@ -37,6 +38,7 @@ import (
 	"github.com/Privasys/connectors/sdk/configure"
 	"github.com/Privasys/connectors/sdk/connector"
 	"github.com/Privasys/connectors/sdk/credential"
+	"github.com/Privasys/connectors/sdk/ews"
 	"github.com/Privasys/connectors/sdk/feed"
 	"github.com/Privasys/connectors/sdk/grant"
 	"github.com/Privasys/connectors/sdk/holder"
@@ -71,6 +73,11 @@ type Server struct {
 	// dialled. Both the probe at connect time and the pooled connections go
 	// through it.
 	open func(ctx context.Context, cfg imapdrv.Config) (mail.Driver, error)
+
+	// finder looks for a company's own Exchange server, and openExchange
+	// opens a mailbox on one; a test replaces both.
+	finder       *ews.Finder
+	openExchange func(ctx context.Context, cfg ews.Config) (mail.Driver, error)
 
 	// flows runs the Google and Microsoft sign-ins behind the two OAuth
 	// routes; http reaches their token endpoints, and microsoftTokenURL is
@@ -107,10 +114,12 @@ func New(s store.Store, g grant.Store, requireGrant bool) *Server {
 	srv := &Server{
 		conns: map[string]*conn{}, feeds: map[string]*conn{},
 		who:               provider.Default(),
+		finder:            ews.DefaultFinder(),
 		http:              &http.Client{Timeout: 30 * time.Second},
 		microsoftTokenURL: microsoft.TokenURL,
 	}
 	srv.open = func(_ context.Context, cfg imapdrv.Config) (mail.Driver, error) { return imapdrv.Open(cfg) }
+	srv.openExchange = func(_ context.Context, cfg ews.Config) (mail.Driver, error) { return ewsdrv.Open(cfg) }
 	srv.flows = oauth.NewMulti(mail.Kind)
 	for slug, p := range map[string]oauth.Provider{string(provider.Google): google, string(provider.Microsoft): microsoft} {
 		f := srv.flows.Add(slug, p)
@@ -191,6 +200,9 @@ func describe(a store.Account) connector.Description {
 		return connector.Description{ProviderID: "microsoft", ProviderName: "Microsoft", Product: "Outlook"}
 	}
 	domain := provider.Domain(a.User)
+	if a.Provider == store.ProviderExchange {
+		return connector.Description{ProviderID: domain, ProviderName: domain, Product: "Exchange"}
+	}
 	return connector.Description{ProviderID: domain, ProviderName: domain, Product: "Email"}
 }
 
@@ -284,7 +296,12 @@ func (s *Server) driverIn(ctx context.Context, sub string, pool map[string]*conn
 	if err != nil {
 		return nil, err
 	}
-	drv, err := s.open(ctx, s.driverConfig(sub, account, acct))
+	var drv mail.Driver
+	if acct.Provider == store.ProviderExchange {
+		drv, err = s.openExchange(ctx, exchangeConfig(acct))
+	} else {
+		drv, err = s.open(ctx, s.driverConfig(sub, account, acct))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +315,11 @@ func (s *Server) driverIn(ctx context.Context, sub string, pool map[string]*conn
 	}
 	pool[key] = &conn{drv: drv, used: time.Now()}
 	return drv, nil
+}
+
+// exchangeConfig is how a mailbox on a company's own server is opened.
+func exchangeConfig(a store.Account) ews.Config {
+	return ews.Config{Endpoint: a.Host, Mailbox: a.User, User: a.SignInName, Password: a.Secret, AllowBasic: a.AllowBasic}
 }
 
 // driverConfig is how a mailbox is dialled: an app password with LOGIN, or
@@ -366,6 +388,17 @@ func (s *Server) tool(m *http.ServeMux, path string, need grant.Permission, h ha
 				return nil, err
 			case errors.Is(err, errTokenRefused):
 				return nil, connector.Errorf(http.StatusBadGateway, "%v", err)
+			case errors.Is(err, ews.ErrLogin):
+				// Forgotten, not retried: a company's directory locks the
+				// account after a few refused passwords. What the agent is
+				// told is the same as after a restart, because what mends
+				// it is the same: the holder's device, asked afresh.
+				account := connector.AccountOf(ctx)
+				_ = s.credStore().Delete(ctx, sub, account)
+				s.dropConn(sub, account)
+				return nil, store.ErrNoAccount
+			case errors.Is(err, mail.ErrReadOnly):
+				return nil, connector.Errorf(http.StatusUnprocessableEntity, "%v", err)
 			case errors.Is(err, mail.ErrNotFound):
 				return nil, connector.Errorf(http.StatusNotFound, "%v", err)
 			case errors.Is(err, mail.ErrUnreadable):
@@ -597,7 +630,7 @@ func (s *Server) account(ctx context.Context, sub string, _ json.RawMessage) (an
 		d := describe(a)
 		out = append(out, map[string]any{
 			"account": name, "provider": d.ProviderName, "product": d.Product,
-			"host": a.Host, "own_domains": a.OwnDomains,
+			"host": a.Host, "own_domains": a.OwnDomains, "read_only": a.Provider == store.ProviderExchange,
 		})
 	}
 	return map[string]any{"accounts": out}, nil

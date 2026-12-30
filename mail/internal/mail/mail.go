@@ -42,6 +42,10 @@ var ErrNotFound = errors.New("message not found")
 // than failing the run.
 var ErrUnreadable = errors.New("message cannot be read from the server")
 
+// ErrReadOnly is a change asked of a mailbox this connector only reads.
+var ErrReadOnly = errors.New("this mailbox is connected read-only: it is on the user's company's own Exchange server, where this service cannot label, mark or draft anything. " +
+	"Give the user the text here instead, for them to use in their own mail app")
+
 // Address is one participant. Name is often empty and never trusted for
 // identity; Addr is what anything routes on.
 type Address struct {

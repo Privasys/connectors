@@ -35,11 +35,13 @@ import (
 	"github.com/Privasys/connectors/calendar/internal/caldavdrv"
 	"github.com/Privasys/connectors/calendar/internal/config"
 	"github.com/Privasys/connectors/calendar/internal/discover"
+	"github.com/Privasys/connectors/calendar/internal/ewsdrv"
 	"github.com/Privasys/connectors/calendar/internal/graphdrv"
 	"github.com/Privasys/connectors/calendar/internal/store"
 	"github.com/Privasys/connectors/sdk/configure"
 	"github.com/Privasys/connectors/sdk/connector"
 	"github.com/Privasys/connectors/sdk/credential"
+	"github.com/Privasys/connectors/sdk/ews"
 	"github.com/Privasys/connectors/sdk/feed"
 	"github.com/Privasys/connectors/sdk/grant"
 	"github.com/Privasys/connectors/sdk/holder"
@@ -93,6 +95,8 @@ type Server struct {
 	resolver          *discover.Resolver
 	open              func(ctx context.Context, cfg caldavdrv.Config) (cal.Driver, error)
 	openGraph         func(ctx context.Context, cfg graphdrv.Config) (graphDriver, error)
+	finder            *ews.Finder
+	openExchange      func(ctx context.Context, cfg ews.Config) (cal.Driver, error)
 	userinfo          string
 	microsoftTokenURL string
 	http              *http.Client
@@ -129,6 +133,7 @@ func New(s store.Store, g grant.Store, requireGrant bool) *Server {
 		now:               time.Now,
 		conns:             map[string]*conn{},
 		who:               provider.Default(),
+		finder:            ews.DefaultFinder(),
 		resolver:          discover.Default,
 		userinfo:          userinfoURL,
 		microsoftTokenURL: microsoft.TokenURL,
@@ -138,6 +143,7 @@ func New(s store.Store, g grant.Store, requireGrant bool) *Server {
 		return caldavdrv.Open(ctx, cfg)
 	}
 	srv.openGraph = func(ctx context.Context, cfg graphdrv.Config) (graphDriver, error) { return graphdrv.Open(ctx, cfg) }
+	srv.openExchange = func(_ context.Context, cfg ews.Config) (cal.Driver, error) { return ewsdrv.Open(cfg) }
 	srv.flows = oauth.NewMulti(cal.Kind)
 	gg := srv.flows.Add(store.ProviderGoogle, google)
 	gg.Identify = srv.identifyGoogle
@@ -276,6 +282,11 @@ func (s *Server) openAccount(ctx context.Context, sub string, acct store.Account
 	if acct.Provider == store.ProviderMicrosoft {
 		return s.openGraph(ctx, graphdrv.Config{HTTP: s.http, Token: s.tokenSource(sub, acct.User)})
 	}
+	if acct.Provider == store.ProviderExchange {
+		return s.openExchange(ctx, ews.Config{
+			Endpoint: acct.Endpoint, Mailbox: acct.User, User: acct.SignInName, Password: acct.Secret, AllowBasic: acct.AllowBasic,
+		})
+	}
 	cfg := caldavdrv.Config{Endpoint: acct.Endpoint, Principal: acct.Principal, User: acct.User, HTTPClient: s.http}
 	if acct.Provider == store.ProviderGoogle {
 		cfg.Token = s.tokenSource(sub, acct.User)
@@ -410,6 +421,15 @@ func (s *Server) tool(m *http.ServeMux, path string, need grant.Permission, h ha
 			return nil, status(err, "the calendar account is not reachable: ")
 		}
 		out, err := h(ctx, sub, drv, body)
+		if errors.Is(err, ews.ErrLogin) {
+			// Forgotten, not retried: a company's directory locks the
+			// account after a few refused passwords. The agent is told what
+			// it is told after a restart, because what mends it is the same.
+			account := connector.AccountOf(ctx)
+			_ = s.credStore().Delete(ctx, sub, account)
+			s.dropConn(sub, account)
+			return nil, store.ErrNoAccount
+		}
 		if err != nil {
 			return nil, status(err, "")
 		}
@@ -427,7 +447,7 @@ func status(err error, prefix string) error {
 		return connector.Errorf(http.StatusNotFound, "%v", err)
 	case errors.Is(err, cal.ErrStale):
 		return connector.Errorf(http.StatusConflict, "%v", err)
-	case errors.Is(err, cal.ErrNotProposed):
+	case errors.Is(err, cal.ErrNotProposed), errors.Is(err, cal.ErrReadOnly), errors.Is(err, cal.ErrTooMany):
 		return connector.Errorf(http.StatusUnprocessableEntity, "%v", err)
 	case errors.Is(err, cal.ErrBadID):
 		return connector.Errorf(http.StatusBadRequest, "%v", err)
@@ -774,5 +794,8 @@ func describe(a store.Account) connector.Description {
 		return connector.Description{ProviderID: "microsoft", ProviderName: "Microsoft", Product: "Outlook Calendar"}
 	}
 	d := provider.Domain(a.User)
+	if a.Provider == store.ProviderExchange {
+		return connector.Description{ProviderID: d, ProviderName: d, Product: "Exchange Calendar"}
+	}
 	return connector.Description{ProviderID: d, ProviderName: d, Product: "Calendar"}
 }

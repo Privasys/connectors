@@ -20,11 +20,12 @@ import (
 var ErrNoAccount = credential.ErrNone
 
 // Provider names how the mailbox is entered. The protocol is IMAP in every
-// case; what differs is the credential.
+// case but the last; what differs is the credential.
 const (
 	ProviderIMAP      = "imap"      // an app password the holder typed, sent with LOGIN
 	ProviderGoogle    = "google"    // a Google sign-in: an OAuth bearer over XOAUTH2, refreshed from the kept token
 	ProviderMicrosoft = "microsoft" // a Microsoft sign-in, the same way
+	ProviderExchange  = "exchange"  // a company's own Exchange server, over its web services, read-only
 )
 
 // Account is one connected mailbox.
@@ -39,6 +40,11 @@ type Account struct {
 	User     string    `json:"user"`
 	Secret   string    `json:"secret"`
 	LinkedAt time.Time `json:"linked_at"`
+
+	// SignInName is the name a company's Exchange server knows the holder
+	// by, and AllowBasic their word that it may be sent the password itself.
+	SignInName string `json:"-"`
+	AllowBasic bool   `json:"-"`
 
 	// The token set of a sign-in. Never serialised, whatever asks: Redacted
 	// is belt and braces. The refresh token is what the wallet keeps for

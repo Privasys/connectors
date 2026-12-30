@@ -53,6 +53,8 @@ import (
 	"github.com/Privasys/connectors/mail/internal/store"
 	"github.com/Privasys/connectors/sdk/connector"
 	"github.com/Privasys/connectors/sdk/credential"
+	"github.com/Privasys/connectors/sdk/ews"
+	"github.com/Privasys/connectors/sdk/ews/ewssetup"
 	"github.com/Privasys/connectors/sdk/provider"
 )
 
@@ -105,8 +107,8 @@ func hostElicit(user string, tried []string) map[string]any {
 		map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"host": map[string]any{"type": "string", "title": "IMAP server",
-					"description": "As host:port, for example imap.example.com:993. Tried: " + strings.Join(tried, ", ") + "."},
+				"host": map[string]any{"type": "string", "title": "Mail server",
+					"description": "For Exchange, the URL: https://mail.example.com/EWS/Exchange.asmx. For IMAP, host:port. Tried: " + strings.Join(tried, ", ") + "."},
 			},
 			"required": []string{"host"},
 		})
@@ -141,11 +143,31 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 	if user == "" || provider.Domain(user) == "" {
 		return addressElicit()
 	}
-	switch who := p.s.who.Of(r.Context(), user); who {
-	case provider.Google, provider.Microsoft:
+	who := p.s.who.Of(r.Context(), user)
+	endpoint, ask := p.exchange(r.Context(), who, user, answers)
+	switch {
+	case ask:
+		return ewssetup.WhereStep(user, endpoint)
+	case endpoint != "":
+		return ewssetup.PasswordStep(user, endpoint)
+	case who == provider.Google, who == provider.Microsoft:
 		return p.signInStep(r, who, user)
 	}
 	return passwordElicit(user)
+}
+
+// exchange decides whether this mailbox is on a company's own Exchange
+// server: the server, or "" when it is not; and ask when only the holder can
+// say, because their company has one and is at Microsoft 365 too.
+func (p *setup) exchange(ctx context.Context, who provider.Provider, user string, answers map[string]any) (endpoint string, ask bool) {
+	if chosen := ewssetup.Chosen(answers); chosen != "" {
+		return chosen, false
+	}
+	if who == provider.Google || p.s.who.Public(user) || ewssetup.Elsewhere(answers) {
+		return "", false
+	}
+	endpoint = p.s.finder.Find(ctx, provider.Domain(user))
+	return endpoint, endpoint != "" && who == provider.Microsoft && ewssetup.Where(answers) != ewssetup.Own
 }
 
 // Connect proves the answers and keeps the credential, before a mint: a 428
@@ -166,8 +188,14 @@ func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (st
 	}
 	var keep map[string]any
 	var err error
-	switch who := p.s.who.Of(r.Context(), user); who {
-	case provider.Google, provider.Microsoft:
+	who := p.s.who.Of(r.Context(), user)
+	endpoint, ask := p.exchange(r.Context(), who, user, answers)
+	switch {
+	case ask:
+		err = &connector.ElicitError{Elicit: ewssetup.WhereStep(user, endpoint)}
+	case endpoint != "":
+		err = p.connectExchange(r.Context(), sub, user, endpoint, answers)
+	case who == provider.Google, who == provider.Microsoft:
 		keep, err = p.connectSignIn(r, sub, who, user, answers)
 	default:
 		keep, err = p.connectPassword(r.Context(), sub, mailboxDetails{User: user, Password: str(answers, "password"), Host: str(answers, "host")})
@@ -190,6 +218,32 @@ func onlyAddress(answers map[string]any) bool {
 		return false
 	}
 	return true
+}
+
+// ---------------------------------------------------------------- Exchange
+
+// connectExchange proves a company sign-in by listing one message, and keeps
+// it. There is nothing for the wallet to keep beyond what the holder typed.
+func (p *setup) connectExchange(ctx context.Context, sub, user, endpoint string, answers map[string]any) error {
+	cfg, err := ewssetup.Connect(ctx, user, endpoint, answers, func(ctx context.Context, cfg ews.Config) error {
+		drv, err := p.s.openExchange(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer drv.Close()
+		_, err = drv.List(ctx, mail.ListOptions{Limit: 1})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if err := p.s.keep(ctx, sub, store.Account{
+		Provider: store.ProviderExchange, Host: cfg.Endpoint, User: user, SignInName: cfg.User, Secret: cfg.Password,
+		AllowBasic: cfg.AllowBasic, LinkedAt: time.Now(),
+	}); err != nil {
+		return connector.Errorf(http.StatusInternalServerError, "%v", err)
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------- password

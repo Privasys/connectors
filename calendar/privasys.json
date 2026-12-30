@@ -152,7 +152,7 @@
     {
       "name": "propose_event",
       "role": "inference",
-      "description": "Leave a TENTATIVE event on the user's calendar for them to confirm: the calendar's draft. NO invitation is sent: attendees are written into the description as text, never as attendees the provider would mail. The event is marked as the assistant's proposal, which is what later allows update_event and delete_event on it and on nothing else. Returns the event with its id.",
+      "description": "Leave a TENTATIVE event on the user's calendar for them to confirm: the calendar's draft. NO invitation is sent: attendees are written into the description as text, never as attendees the provider would mail. The event is marked as the assistant's proposal, which is what later allows update_event and delete_event on it and on nothing else. Returns the event with its id. A calendar on a company's own Exchange server is read-only: this is refused there, so give the user the details to enter themselves.",
       "endpoint": "/tools/propose_event",
       "inputSchema": {
         "type": "object",

@@ -44,9 +44,13 @@ type fakeDriver struct {
 	drafted     mail.Draft
 	msg         mail.Message
 	closed      bool
+	fail        error
 }
 
 func (f *fakeDriver) List(context.Context, mail.ListOptions) (mail.Page, error) {
+	if f.fail != nil {
+		return mail.Page{}, f.fail
+	}
 	return mail.Page{Headers: []mail.Header{f.msg.Header}}, nil
 }
 func (f *fakeDriver) Get(_ context.Context, id string, _ int) (mail.Message, error) {
@@ -76,7 +80,6 @@ func (f *fakeDriver) Changes(context.Context, string, time.Duration) ([]mail.Cha
 	return nil, "1", nil
 }
 func (f *fakeDriver) Close() error { f.closed = true; return nil }
-
 func newTestServer(t *testing.T) (*Server, *fakeDriver) {
 	t.Helper()
 	return newServer(t, false)

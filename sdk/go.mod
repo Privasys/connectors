@@ -8,6 +8,8 @@ require (
 	golang.org/x/oauth2 v0.37.0
 )
 
+require golang.org/x/crypto v0.61.0
+
 // The RA-TLS client module declares a non-fetchable path, so it is taken from
 // its public repository at an exact commit rather than by name: the attested
 // leg is what decides whether a holder's document leaves this service, and it

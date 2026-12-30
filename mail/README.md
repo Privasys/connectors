@@ -162,6 +162,32 @@ fields. There is nothing for the wallet to keep on this service's behalf:
 the credential is what the holder typed, and their device already keeps
 that.
 
+**A company's own Exchange server** (on-premises, Exchange 2013 or later),
+over Exchange Web Services. Microsoft 365 is not reached this way: it keeps the
+Microsoft sign-in above. For a company domain the service asks six names in
+that domain (the domain itself, `autodiscover.`, `mail.`, `exchange.`,
+`webmail.`, `owa.`) whether they serve Exchange, and sends no address, name or
+password while asking. The next step shows the holder the server that was found
+and asks for their company password; no password goes to a server the holder has
+not been shown. A company that also uses Microsoft 365 is first asked where
+this mailbox is.
+
+- **Read-only.** Messages, conversations, search, sent mail and the change
+  feed. The Exchange client has no operation that changes a mailbox,
+  and a test fails if one is ever named. Drafts, labels and read marks answer
+  that this mailbox is read-only.
+- **The sign-in is NTLM** (version 2, bound to the TLS connection), which is
+  Exchange's default and does not send the password. A server that takes only
+  Basic is used only if the holder says yes to sending the password itself.
+  Kerberos and modern authentication (AD FS) are not supported.
+- **The server must be published on the internet, on port 443, with a
+  certificate a browser would accept.** Private addresses are refused. Nothing
+  needs changing on a server that already meets this and lets the user sign in
+  to EWS, unless a proxy in front of it breaks NTLM.
+- **A refused password is tried once**, then forgotten, and the holder is
+  asked again, so that this service does not lock a company account.
+- **Folders** are inbox, sent, drafts, junk, deleted and archive.
+
 The mint's answer carries `capability_id`, `nonce`, `expires_unix`, a
 `service_result` naming the mailbox, and `keep` for a sign-in.
 
@@ -392,6 +418,10 @@ sign-in.** The first real run will be the first time Gmail's and Exchange
 Online's XOAUTH2 answers, the shape of their ID tokens, and their token
 endpoints are seen by this code.
 
+**The Exchange driver has not been run against a real Exchange server.** Its
+NTLM matches the values Microsoft publishes with the protocol, and the rest is
+tested against a fake server in this repository.
+
 ## Not built yet
 
 Removing a label, and deployment to a fleet.
@@ -399,6 +429,7 @@ Removing a label, and deployment to a fleet.
 ## Where the code lives
 
 What is the Mail Connector's is the IMAP driver and its two ways in, the
+mapping from Exchange to mail (the Exchange client is the sdk's `ews`), the
 text handling, the server discovery, the two setup steps, the two sign-in
 providers, the probe and the tool list. Who the holder is, who a call acts
 for, the capability check, the credential in memory and its refusal, the

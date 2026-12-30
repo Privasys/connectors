@@ -42,7 +42,7 @@ addressing what the event has become; the fix is to list again. A recurring
 event appears once per occurrence, expanded here from the rule, its
 exceptions and its overrides.
 
-## Two drivers
+## Three drivers
 
 **CalDAV**, for Google (with a bearer) and for iCloud, Fastmail, Nextcloud
 and any RFC 4791 server (with an app password). `changes` compares every
@@ -51,6 +51,11 @@ inside the held call. With a sync token the changes are the exact events,
 `changed` or `removed`; a server with ctags alone can only say that a
 calendar changed, and the feed says `calendar_changed` with the calendar's
 id so the agent lists again.
+
+**Exchange Web Services**, for a company's own Exchange server, read-only.
+Exchange expands a recurring event itself. `changes` compares the calendars
+with the cursor inside the held call. It has not been run against a real
+Exchange server, only against the fake one in this repository.
 
 **Microsoft Graph**, for a Microsoft account, because Microsoft serves no
 CalDAV. The calendars come from `GET /me/calendars`; a window is
@@ -132,6 +137,12 @@ be found is one more question (428); a server that refuses the password is
 its own error (502), shown beside the fields. There is nothing for the
 wallet to keep on this service's behalf: the credential is what the holder
 typed, and their device already keeps that.
+
+**A company's own Exchange server** (on-premises) is found from the address
+and shown to the holder before their company password is asked for, exactly as
+in the Mail Connector, whose README says what the server must offer. The
+account is read-only: `propose_event`, `update_event` and `delete_event` answer
+that it is.
 
 **A provider with no client configured here** is said plainly: a Google or
 Microsoft address on a deployment without that client gets a 428 whose

@@ -44,6 +44,8 @@ import (
 	"github.com/Privasys/connectors/calendar/internal/store"
 	"github.com/Privasys/connectors/sdk/connector"
 	"github.com/Privasys/connectors/sdk/credential"
+	"github.com/Privasys/connectors/sdk/ews"
+	"github.com/Privasys/connectors/sdk/ews/ewssetup"
 	"github.com/Privasys/connectors/sdk/oauth"
 	"github.com/Privasys/connectors/sdk/provider"
 )
@@ -86,8 +88,8 @@ func hostElicit(user string, tried []string) map[string]any {
 		map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"host": map[string]any{"type": "string", "title": "CalDAV server",
-					"description": "As a URL, for example https://calendar.example.com/dav/. Tried: " + strings.Join(tried, ", ") + "."},
+				"host": map[string]any{"type": "string", "title": "Calendar server",
+					"description": "As a URL. For Exchange: https://mail.example.com/EWS/Exchange.asmx. For CalDAV: https://calendar.example.com/dav/. Tried: " + strings.Join(tried, ", ") + "."},
 			},
 			"required": []string{"host"},
 		})
@@ -156,6 +158,11 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 		return addressElicit()
 	}
 	who := p.hostOf(r.Context(), answers, user)
+	if endpoint, ask := p.exchange(r.Context(), who, user, answers); ask {
+		return ewssetup.WhereStep(user, endpoint)
+	} else if endpoint != "" {
+		return ewssetup.PasswordStep(user, endpoint)
+	}
 	if slug := slugOf(who); slug != "" {
 		if !p.s.flows.Flow(slug).Configured() {
 			return notConfiguredElicit(who, user)
@@ -206,6 +213,11 @@ func (p *setup) connect(r *http.Request, sub string, answers map[string]any) (ma
 		return nil, &connector.ElicitError{Elicit: addressElicit()}
 	}
 	who := p.hostOf(ctx, answers, user)
+	if endpoint, ask := p.exchange(ctx, who, user, answers); ask {
+		return nil, &connector.ElicitError{Elicit: ewssetup.WhereStep(user, endpoint)}
+	} else if endpoint != "" {
+		return nil, p.connectExchange(ctx, sub, user, endpoint, answers)
+	}
 	slug := slugOf(who)
 	if slug == "" {
 		return p.connectPassword(ctx, sub, user, str(answers, "password"), str(answers, "host"))
@@ -219,6 +231,43 @@ func (p *setup) connect(r *http.Request, sub string, answers map[string]any) (ma
 		}
 	}
 	return p.connectGrant(r, sub, who, user, str(answers, "grant"))
+}
+
+// ---------------------------------------------------------------- Exchange
+
+// exchange decides whether this calendar is on a company's own Exchange
+// server: the server, or "" when it is not; and ask when only the holder can
+// say, because their company has one and is at Microsoft 365 too.
+func (p *setup) exchange(ctx context.Context, who provider.Provider, user string, answers map[string]any) (endpoint string, ask bool) {
+	if chosen := ewssetup.Chosen(answers); chosen != "" {
+		return chosen, false
+	}
+	if who == provider.Google || p.s.who.Public(user) || ewssetup.Elsewhere(answers) {
+		return "", false
+	}
+	endpoint = p.s.finder.Find(ctx, provider.Domain(user))
+	return endpoint, endpoint != "" && who == provider.Microsoft && ewssetup.Where(answers) != ewssetup.Own
+}
+
+// connectExchange proves a company sign-in by opening the calendar, and
+// keeps it. There is nothing for the wallet to keep beyond what was typed.
+func (p *setup) connectExchange(ctx context.Context, sub, user, endpoint string, answers map[string]any) error {
+	cfg, err := ewssetup.Connect(ctx, user, endpoint, answers, func(ctx context.Context, cfg ews.Config) error {
+		drv, err := p.s.openExchange(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer drv.Close()
+		_, err = drv.Calendars(ctx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return p.keep(ctx, sub, store.Account{
+		Provider: store.ProviderExchange, Endpoint: cfg.Endpoint, User: user, SignInName: cfg.User, Secret: cfg.Password,
+		AllowBasic: cfg.AllowBasic, LinkedAt: time.Now(),
+	})
 }
 
 // ---------------------------------------------------------------- password

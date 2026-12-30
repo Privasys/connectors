@@ -47,6 +47,11 @@ var (
 	// ErrNotProposed is an attempt to change an event this connector did not
 	// create.
 	ErrNotProposed = errors.New("this event was not proposed by the assistant, so it will not be changed or deleted here; only the holder can, in their own calendar")
+	// ErrReadOnly is a change asked of a calendar this connector only reads.
+	ErrReadOnly = errors.New("this calendar is connected read-only: it is on the user's company's own Exchange server, where this service cannot propose or change events. " +
+		"Give the user the details here instead, for them to add in their own calendar")
+	// ErrTooMany is a window with more events than one answer holds.
+	ErrTooMany = errors.New("the window holds more events than can be read at once; ask for a shorter one")
 	// ErrBadID is an id that does not decode.
 	ErrBadID = errors.New("malformed event id")
 )
