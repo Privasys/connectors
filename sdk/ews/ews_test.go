@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -385,24 +384,11 @@ func TestAnAnswerPastTheBoundIsRefused(t *testing.T) {
 	}
 }
 
-func TestOnlyPublicAddresses(t *testing.T) {
-	for _, s := range []string{"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
-		"255.255.255.255", "198.18.0.1", "::1", "::", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "fd20:ce::254"} {
-		if public(netip.MustParseAddr(s)) {
-			t.Errorf("%s passes as public", s)
+func TestOnlyPublicAddressesOnPort443(t *testing.T) {
+	for _, address := range []string{"localhost:443", "10.0.0.1:443", "8.8.8.8:8443"} {
+		if _, err := NewTransport().DialContext(context.Background(), "tcp", address); !errors.Is(err, ErrBlocked) {
+			t.Errorf("%s: %v", address, err)
 		}
-	}
-	for _, s := range []string{"8.8.8.8", "2606:4700::1111"} {
-		if !public(netip.MustParseAddr(s)) {
-			t.Errorf("%s is refused", s)
-		}
-	}
-	if publicOnly("tcp4", "8.8.8.8:443", nil) != nil || publicOnly("tcp4", "8.8.8.8:8443", nil) == nil {
-		t.Error("only port 443")
-	}
-	// The dialler itself, on a name that resolves inside.
-	if _, err := guardedDial(context.Background(), "tcp", "localhost:443"); !errors.Is(err, ErrBlocked) {
-		t.Errorf("localhost: %v", err)
 	}
 }
 

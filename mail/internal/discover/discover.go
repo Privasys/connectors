@@ -22,6 +22,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Privasys/connectors/sdk/dial"
 )
 
 // wellKnown maps a mail domain to its IMAP server. Aliases of one provider
@@ -46,7 +48,16 @@ var wellKnown = map[string]string{
 	"free.fr": "imap.free.fr:993", "sfr.fr": "imap.sfr.fr:993", "neuf.fr": "imap.sfr.fr:993",
 	"laposte.net": "imap.laposte.net:993", "bbox.fr": "imap.bbox.fr:993",
 	"comcast.net": "imap.comcast.net:993", "btinternet.com": "mail.btinternet.com:993",
-	"proton.me": "127.0.0.1:1143", "protonmail.com": "127.0.0.1:1143", // Proton needs its Bridge; the guess makes the refusal say so
+}
+
+// NeedsBridge says the address is at Proton, whose mail is read only through
+// a program on the holder's own computer: there is no server to connect to.
+func NeedsBridge(address string) bool {
+	switch Domain(address) {
+	case "proton.me", "protonmail.com", "protonmail.ch", "pm.me":
+		return true
+	}
+	return false
 }
 
 // Resolver is the piece of the network a test can replace.
@@ -63,7 +74,7 @@ var Default = &Resolver{
 		_, addrs, err := net.DefaultResolver.LookupSRV(ctx, service, proto, name)
 		return addrs, err
 	},
-	HTTP:           &http.Client{Timeout: 5 * time.Second},
+	HTTP:           &http.Client{Timeout: 5 * time.Second, Transport: dial.Transport(dial.HTTPS)},
 	AutoconfigBase: "https://autoconfig.thunderbird.net/v1.1",
 }
 

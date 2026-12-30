@@ -287,7 +287,7 @@ func (s *Server) openAccount(ctx context.Context, sub string, acct store.Account
 			Endpoint: acct.Endpoint, Mailbox: acct.User, User: acct.SignInName, Password: acct.Secret, AllowBasic: acct.AllowBasic,
 		})
 	}
-	cfg := caldavdrv.Config{Endpoint: acct.Endpoint, Principal: acct.Principal, User: acct.User, HTTPClient: s.http}
+	cfg := caldavdrv.Config{Endpoint: acct.Endpoint, Principal: acct.Principal, User: acct.User}
 	if acct.Provider == store.ProviderGoogle {
 		cfg.Token = s.tokenSource(sub, acct.User)
 	} else {

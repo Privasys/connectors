@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Privasys/connectors/sdk/dial"
 )
 
 var (
@@ -48,6 +50,8 @@ var (
 	// ErrUnreachable is a server that could not be reached, or that is not
 	// an Exchange server's web services.
 	ErrUnreachable = errors.New("the Exchange server could not be reached")
+	// ErrBlocked is a server at an address this service will not connect to.
+	ErrBlocked = dial.ErrBlocked
 	// ErrNotFound is an item or folder the mailbox does not have.
 	ErrNotFound = errors.New("the mailbox has no such item")
 	// ErrTooLarge is an answer or a file past this service's bound.
@@ -106,7 +110,7 @@ type Client struct {
 // connection.
 func NewTransport() *http.Transport {
 	return &http.Transport{
-		DialContext:            guardedDial,
+		DialContext:            dial.Public(dial.HTTPS),
 		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		TLSHandshakeTimeout:    10 * time.Second,

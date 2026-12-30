@@ -132,6 +132,20 @@ func notOfferedElicit(user string, p provider.Provider) map[string]any {
 		})
 }
 
+// bridgeElicit is the answer for an address at Proton. The address stays
+// editable, in case it was the wrong one.
+func bridgeElicit(user string) map[string]any {
+	return connector.Elicit(
+		user+" is a Proton account, and it cannot be connected here: Proton mail is read only through Proton Mail Bridge, a program on your own computer, which this service cannot reach.",
+		map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"user": map[string]any{"type": "string", "title": "Email address", "format": "email", "default": user},
+			},
+			"required": []string{"user"},
+		})
+}
+
 func str(answers map[string]any, k string) string {
 	v, _ := answers[k].(string)
 	return strings.TrimSpace(v)
@@ -142,6 +156,9 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 	user := str(answers, "user")
 	if user == "" || provider.Domain(user) == "" {
 		return addressElicit()
+	}
+	if discover.NeedsBridge(user) {
+		return bridgeElicit(user)
 	}
 	who := p.s.who.Of(r.Context(), user)
 	endpoint, ask := p.exchange(r.Context(), who, user, answers)
@@ -177,6 +194,9 @@ func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (st
 	user := str(answers, "user")
 	if user == "" || provider.Domain(user) == "" {
 		return "", nil, &connector.ElicitError{Elicit: addressElicit()}
+	}
+	if discover.NeedsBridge(user) {
+		return "", nil, &connector.ElicitError{Elicit: bridgeElicit(user)}
 	}
 	// A mailbox already connected here, answered with its address alone, is
 	// that account: nothing to prove again. It is how a holder with several

@@ -32,6 +32,8 @@ import (
 
 	"github.com/emersion/go-webdav"
 	"github.com/emersion/go-webdav/caldav"
+
+	"github.com/Privasys/connectors/sdk/dial"
 )
 
 // ErrLogin is the server refusing the credential: the details are wrong,
@@ -85,6 +87,11 @@ func providerMessage(body []byte) string {
 	return msg
 }
 
+var (
+	errNotHTTPS  = errors.New("the calendar server named an address that is not https")
+	errOtherHost = errors.New("the calendar provider named another host, which the sign-in is not for")
+)
+
 // Config opens one account.
 type Config struct {
 	// Endpoint is the CalDAV context URL: where discovery starts, or for
@@ -100,7 +107,8 @@ type Config struct {
 	// OAuth. One of the two.
 	Password string
 	Token    func(ctx context.Context) (string, error)
-	// HTTPClient is the transport; nil is a default with a timeout.
+	// HTTPClient is the transport; nil is the one for production, which
+	// connects to public addresses only.
 	HTTPClient *http.Client
 }
 
@@ -111,6 +119,9 @@ type transport struct {
 	user     string
 	password string
 	token    func(ctx context.Context) (string, error)
+	// tokenHost is the one host the bearer is for. A password goes wherever
+	// the server says the account lives, which for some is another host.
+	tokenHost string
 }
 
 type headerKey struct{}
@@ -121,6 +132,13 @@ func withHeaders(ctx context.Context, h http.Header) context.Context {
 }
 
 func (t *transport) Do(req *http.Request) (*http.Response, error) {
+	// Every address here came from a server's answer, or from the holder.
+	if req.URL.Scheme != "https" {
+		return nil, errNotHTTPS
+	}
+	if t.token != nil && !strings.EqualFold(req.URL.Host, t.tokenHost) {
+		return nil, errOtherHost
+	}
 	if t.token != nil {
 		tok, err := t.token(req.Context())
 		if err != nil {
@@ -340,6 +358,9 @@ type Driver struct {
 	now  func() time.Time
 }
 
+// public is shared, so that its connections are reused.
+var public = dial.Transport(dial.Services)
+
 // Open finds the holder's calendars and proves the credential on the way: a
 // server that refuses the sign-in answers ErrLogin, one that cannot be
 // reached answers with what went wrong.
@@ -347,13 +368,16 @@ func Open(ctx context.Context, cfg Config) (*Driver, error) {
 	// Redirects are handled by propfind, as PROPFINDs. Go's client would
 	// follow a 301 with a GET, which is how a well-known path answers a
 	// discovery with a 404 from somewhere else.
-	inner := &http.Client{Timeout: 30 * time.Second}
+	inner := &http.Client{Timeout: 30 * time.Second, Transport: public}
 	if cfg.HTTPClient != nil {
 		copied := *cfg.HTTPClient
 		inner = &copied
 	}
 	inner.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	t := &transport{inner: inner, user: cfg.User, password: cfg.Password, token: cfg.Token}
+	if u, err := url.Parse(cfg.Endpoint); err == nil {
+		t.tokenHost = u.Host
+	}
 	home, err := t.discoverHome(ctx, cfg.Endpoint, cfg.Principal)
 	if err != nil {
 		return nil, err

@@ -35,6 +35,7 @@ import (
 
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/mailtext"
+	"github.com/Privasys/connectors/sdk/dial"
 	"github.com/Privasys/connectors/sdk/redact"
 )
 
@@ -162,7 +163,17 @@ var dialTLS = func(ctx context.Context, address string) (net.Conn, error) {
 	if i := strings.LastIndex(host, ":"); i > 0 {
 		host = host[:i]
 	}
-	return (&tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"imap"}}}).DialContext(ctx, "tcp", address)
+	// The server is the holder's word, or their domain's records.
+	raw, err := dial.Public(dial.Services)(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"imap"}})
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // connect dials and signs in, within ctx and dialWait.

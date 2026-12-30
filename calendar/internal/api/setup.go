@@ -292,7 +292,7 @@ func (p *setup) connectPassword(ctx context.Context, sub, user, password, host s
 	var tried []string
 	for _, endpoint := range candidates {
 		tried = append(tried, endpoint)
-		drv, err := p.s.open(ctx, caldavdrv.Config{Endpoint: endpoint, User: user, Password: password, HTTPClient: p.s.http})
+		drv, err := p.s.open(ctx, caldavdrv.Config{Endpoint: endpoint, User: user, Password: password})
 		if err == nil {
 			_ = drv.Close()
 			return nil, p.keep(ctx, sub, store.Account{
@@ -369,7 +369,7 @@ func (p *setup) keepSignIn(ctx context.Context, sub string, who provider.Provide
 		acct.Principal = principal.Path
 		var drv interface{ Close() error }
 		drv, err = p.s.open(ctx, caldavdrv.Config{
-			Endpoint: acct.Endpoint, Principal: acct.Principal, User: user, HTTPClient: p.s.http, Token: bearer,
+			Endpoint: acct.Endpoint, Principal: acct.Principal, User: user, Token: bearer,
 		})
 		if err == nil {
 			_ = drv.Close()

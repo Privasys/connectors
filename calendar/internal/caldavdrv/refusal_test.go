@@ -13,7 +13,7 @@ import (
 // project's CalDAV API is enabled. That is the deployment's setup, not the
 // holder's sign-in, and it must say so, with Google's own explanation.
 func TestADisabledProviderAPIIsNotARefusedSignIn(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"error":{"code":403,"message":"CalDAV API has not been used in project 646468140007 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/caldav.googleapis.com/overview?project=646468140007 then retry.","status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}`))
@@ -36,7 +36,7 @@ func TestADisabledProviderAPIIsNotARefusedSignIn(t *testing.T) {
 
 // A plain 403 is still the credential being refused.
 func TestAPlain403IsStillARefusedSignIn(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()

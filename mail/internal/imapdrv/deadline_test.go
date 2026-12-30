@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Privasys/connectors/sdk/dial"
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
@@ -142,5 +143,14 @@ func TestADraftWithNoConnectionIsRefused(t *testing.T) {
 	}
 	if d.cl != nil {
 		t.Error("a connection was kept")
+	}
+}
+
+func TestAServerInsideIsNotDialled(t *testing.T) {
+	for _, host := range []string{"127.0.0.1:993", "localhost:993", "169.254.169.254:443", "10.0.0.1:993", "8.8.8.8:22"} {
+		_, err := Open(Config{Host: host, User: "ada", Password: "pw"})
+		if !errors.Is(err, dial.ErrBlocked) || !errors.Is(err, ErrUnreachable) {
+			t.Errorf("%s: %v", host, err)
+		}
 	}
 }

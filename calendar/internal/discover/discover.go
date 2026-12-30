@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Privasys/connectors/sdk/dial"
 )
 
 // wellKnown maps a mail domain to its CalDAV context URL. Aliases of one
@@ -64,7 +66,8 @@ var Default = &Resolver{
 	},
 	LookupTXT: net.DefaultResolver.LookupTXT,
 	HTTP: &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout:   5 * time.Second,
+		Transport: dial.Transport(dial.Services),
 		// The well-known path answers with a redirect to the real context
 		// URL, and that redirect IS the answer: following it would turn a
 		// PROPFIND into a GET somewhere else.

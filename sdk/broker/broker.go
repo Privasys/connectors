@@ -120,7 +120,8 @@ func NewAt(base, token, resource string) *Client {
 			// egress proxy variables must never send a control-plane call
 			// through the policy it is asking about.
 			Transport: &http.Transport{
-				Proxy:       nil,
+				Proxy: nil,
+				// Not sdk/dial, on purpose: this address is inside, and the platform's.
 				DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 			},
 		},

@@ -88,7 +88,8 @@ func liftRuntimeGate(ctx context.Context, base, name, token string) error {
 	req.Header.Set("Authorization", "Bearer "+token)
 	client := &http.Client{Transport: &http.Transport{
 		// Straight to the manager: never through the app's egress proxy.
-		Proxy:       nil,
+		Proxy: nil,
+		// Not sdk/dial, on purpose: this address is inside, and the platform's.
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 	}}
 	resp, err := client.Do(req)

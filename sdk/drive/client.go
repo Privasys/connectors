@@ -154,6 +154,8 @@ func New(host string, transport http.RoundTripper, signer Signer) (*Client, erro
 	}
 	return &Client{
 		host: host, signer: signer, Issuer: "https://privasys.id",
+		// Not sdk/dial, on purpose: Drive may be inside, and its address comes
+		// from the deployment, never from a holder.
 		http: &http.Client{Timeout: 60 * time.Second, Transport: transport},
 	}, nil
 }

@@ -6,14 +6,18 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Privasys/connectors/mail/internal/imapdrv"
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/store"
+	"github.com/Privasys/connectors/sdk/connector"
 	"github.com/Privasys/connectors/sdk/credential"
 	"github.com/Privasys/connectors/sdk/grant"
 )
@@ -317,6 +321,24 @@ func TestManifestToolsAreAllRouted(t *testing.T) {
 		w := call(t, s, "/tools/"+name, "user-1", `{}`)
 		if w.Code == http.StatusNotFound && strings.Contains(w.Body.String(), "404 page not found") {
 			t.Errorf("tool %q is in the manifest but has no route", name)
+		}
+	}
+}
+
+// Proton's mail is on nobody's server: said at once, with nothing dialled.
+func TestAProtonAddressIsToldWhy(t *testing.T) {
+	s, _ := newTestServer(t)
+	s.open = func(context.Context, imapdrv.Config) (mail.Driver, error) {
+		t.Error("dialled")
+		return nil, errors.New("no")
+	}
+	s.finder = nil
+	p := &setup{s}
+	r := httptest.NewRequest(http.MethodPost, "/v1/capabilities", nil)
+	for _, answers := range []map[string]any{{"user": "ada@proton.me"}, {"user": "ada@pm.me", "password": "pw", "host": "127.0.0.1:1143"}} {
+		var e *connector.ElicitError
+		if _, _, err := p.Connect(r, "user-1", answers); !errors.As(err, &e) || !strings.Contains(fmt.Sprint(e.Elicit), "Bridge") {
+			t.Errorf("%v: %v", answers, err)
 		}
 	}
 }

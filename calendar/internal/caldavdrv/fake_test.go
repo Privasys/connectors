@@ -56,7 +56,7 @@ func newFakeServer() *fakeServer {
 	f := &fakeServer{user: "me@example.org", password: "app-pw", cals: map[string]*fakeCalendar{}}
 	f.cals["/cal/me/personal/"] = &fakeCalendar{name: "Personal", objects: map[string]*fakeObject{}, deleted: map[string]int{}, version: 1}
 	f.cals["/cal/me/work/"] = &fakeCalendar{name: "Work", objects: map[string]*fakeObject{}, deleted: map[string]int{}, version: 1}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
 	return f
 }
 
