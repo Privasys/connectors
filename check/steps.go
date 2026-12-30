@@ -124,7 +124,7 @@ func Calendar(ctx context.Context, c *Caller) []Step {
 	out := []Step{passed("list calendars", "%d found", len(cals.Calendars))}
 	var evs struct {
 		Events []struct{} `json:"events"`
-		Unread []struct{} `json:"unread_calendars"`
+		Unread []string   `json:"unread_calendars"`
 	}
 	if err := c.call(ctx, "list_events", nil, &evs); err != nil {
 		return append(out, failed("list the coming week", err))

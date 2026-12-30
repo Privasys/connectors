@@ -45,7 +45,7 @@ var answers = map[string]string{
 	"list_sent":      `{"messages":[{"text":"PRIVATE"}],"count":1}`,
 	"get_attachment": `{"name":"PRIVATE","text":"PRIVATE"}`,
 	"list_calendars": `{"calendars":[{"name":"PRIVATE"}]}`,
-	"list_events":    `{"events":[{"title":"PRIVATE"},{}]}`,
+	"list_events":    `{"events":[{"title":"PRIVATE"},{}],"unread_calendars":["PRIVATE"],"note":"PRIVATE"}`,
 	"list_drives":    `{"drives":[{"id":"d","name":"PRIVATE"}]}`,
 	"list_folder":    `{"items":[{"id":"f","name":"PRIVATE","folder":true},{"id":"x","name":"PRIVATE.xlsx","size":4}]}`,
 	"get_file":       `{"file":{"name":"PRIVATE"},"text":"PRIVATE"}`,
@@ -141,6 +141,13 @@ func TestTheAnswerHoldsNothingAToolReturned(t *testing.T) {
 
 // Every route the manifest names exists and is the owner's, and every route
 // there is, is named.
+func TestTheCalendarsLeftOutAreCounted(t *testing.T) {
+	run, _ := serve(t, approved(), true)
+	if _, body := run("/check-calendar", "role=owner; sub=ada"); !strings.Contains(body, "2 events, 1 calendars the provider could not open") {
+		t.Fatal(body)
+	}
+}
+
 func TestTheManifestAndTheRoutesAgree(t *testing.T) {
 	raw, err := os.ReadFile("privasys.json")
 	if err != nil {
