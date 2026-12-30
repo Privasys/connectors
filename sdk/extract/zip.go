@@ -13,14 +13,19 @@ import (
 	"strings"
 )
 
-// maxPart bounds what one entry of an Office file may decompress to. The
-// XML behind a large document is a few megabytes; a part that goes past
-// this is a zip bomb, or a spreadsheet nobody should be reading as text.
-const maxPart = 64 << 20
+// What is read of an Office file may decompress to maxUnpacked in all, one
+// part or many, the same part read twice included. The XML behind a large
+// document is a few megabytes; past this it is a zip bomb, or a spreadsheet
+// nobody should be reading as text. maxEntries bounds the zip's directory.
+const (
+	maxUnpacked = 64 << 20
+	maxEntries  = 20000
+)
 
 // container is an Office Open XML file: a zip with XML parts inside.
 type container struct {
-	z *zip.Reader
+	z    *zip.Reader
+	left int64
 }
 
 // openContainer reads the zip directory. A truncated or corrupt file fails
@@ -31,7 +36,10 @@ func openContainer(data []byte) (*container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMalformed, err)
 	}
-	return &container{z: z}, nil
+	if len(z.File) > maxEntries {
+		return nil, ErrTooLarge
+	}
+	return &container{z: z, left: maxUnpacked}, nil
 }
 
 // part returns the bytes of one entry, bounded, or nil when it is absent.
@@ -40,7 +48,7 @@ func (c *container) part(name string) ([]byte, error) {
 		if f.Name != name {
 			continue
 		}
-		if f.UncompressedSize64 > maxPart {
+		if f.UncompressedSize64 > uint64(c.left) {
 			return nil, ErrTooLarge
 		}
 		rc, err := f.Open()
@@ -50,13 +58,17 @@ func (c *container) part(name string) ([]byte, error) {
 		defer rc.Close()
 		// The declared size is not trusted: a crafted header can say 1 KB
 		// and inflate to gigabytes, so the read itself is bounded too.
-		b, err := io.ReadAll(io.LimitReader(rc, maxPart+1))
+		var buf bytes.Buffer
+		buf.Grow(int(f.UncompressedSize64) + bytes.MinRead)
+		_, err = buf.ReadFrom(io.LimitReader(rc, c.left+1))
+		b := buf.Bytes()
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, fmt.Errorf("%w: %s: %v", ErrMalformed, name, err)
 		}
-		if len(b) > maxPart {
+		if int64(len(b)) > c.left {
 			return nil, ErrTooLarge
 		}
+		c.left -= int64(len(b))
 		return b, nil
 	}
 	return nil, nil

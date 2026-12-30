@@ -45,7 +45,7 @@ const docxBody = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 func TestDocx(t *testing.T) {
 	data := zipOf(t, map[string]string{"[Content_Types].xml": "<Types/>", "word/document.xml": docxBody})
-	res, err := Docx(data, 1<<20)
+	res, err := docx(data, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestDocx(t *testing.T) {
 		t.Fatal("not truncated")
 	}
 	// The bound cuts the text and says so.
-	res, err = Docx(data, 20)
+	res, err = docx(data, 20)
 	if err != nil || !res.Truncated || len(res.Text) > 20 || !strings.HasPrefix(res.Text, "Title of the memo") {
 		t.Fatalf("bounded: %+v %v", res, err)
 	}
@@ -68,7 +68,7 @@ func TestDocx(t *testing.T) {
 	if k := Kind("memo", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"); k != KindDocx {
 		t.Fatalf("kind by mime: %q", k)
 	}
-	if r, err := Text(KindDocx, data, 1<<20); err != nil || r.Text != want {
+	if r, err := text(KindDocx, data, 1<<20); err != nil || r.Text != want {
 		t.Fatalf("Text: %v %q", err, r.Text)
 	}
 }
@@ -84,7 +84,7 @@ func TestDocxMalformed(t *testing.T) {
 		{"empty", nil},
 		{"no document part", zipOf(t, map[string]string{"word/other.xml": "<a/>"})},
 	} {
-		_, err := Docx(tc.data, 1<<20)
+		_, err := docx(tc.data, 1<<20)
 		if !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: want ErrMalformed, got %v", tc.name, err)
 		}
@@ -92,7 +92,7 @@ func TestDocxMalformed(t *testing.T) {
 	// Broken XML inside a good zip is an error, not a panic, and text
 	// before the break may or may not come back; either way it is an error.
 	broken := zipOf(t, map[string]string{"word/document.xml": "<w:document><w:body><w:p><w:r><w:t>hello</w:t></w:r></w:p><w:p><w:r><w:t>unterminated"})
-	if _, err := Docx(broken, 1<<20); !errors.Is(err, ErrMalformed) {
+	if _, err := docx(broken, 1<<20); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("broken xml: %v", err)
 	}
 }
@@ -119,7 +119,7 @@ func TestXlsx(t *testing.T) {
 <row r="1"><c r="A1" t="str"><v>a "quoted" note</v></c></row>
 </sheetData></worksheet>`,
 	})
-	res, err := Xlsx(data, 1<<20)
+	res, err := xlsx(data, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,10 +127,10 @@ func TestXlsx(t *testing.T) {
 	if res.Text != want {
 		t.Fatalf("xlsx text:\n%q\nwant\n%q", res.Text, want)
 	}
-	if _, err := Xlsx(data[:len(data)-30], 1<<20); !errors.Is(err, ErrMalformed) {
+	if _, err := xlsx(data[:len(data)-30], 1<<20); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("truncated: %v", err)
 	}
-	if _, err := Xlsx(zipOf(t, map[string]string{"xl/sharedStrings.xml": "<sst/>"}), 1<<20); !errors.Is(err, ErrMalformed) {
+	if _, err := xlsx(zipOf(t, map[string]string{"xl/sharedStrings.xml": "<sst/>"}), 1<<20); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("no workbook: %v", err)
 	}
 	for ref, want := range map[string]int{"A1": 0, "Z9": 25, "AA1": 26, "ab3": 27, "": -1, "7": -1} {
@@ -158,7 +158,7 @@ func TestPptx(t *testing.T) {
 		"ppt/notesSlides/notesSlide1.xml":   slide("speaker notes are not read"),
 		"ppt/slideLayouts/slideLayout1.xml": slide("layout text is not read"),
 	})
-	res, err := Pptx(data, 1<<20)
+	res, err := pptx(data, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,10 +169,10 @@ func TestPptx(t *testing.T) {
 	if strings.Contains(res.Text, "notes") {
 		t.Fatal("notes leaked")
 	}
-	if _, err := Pptx(zipOf(t, map[string]string{"ppt/presentation.xml": "<p/>"}), 1<<20); !errors.Is(err, ErrMalformed) {
+	if _, err := pptx(zipOf(t, map[string]string{"ppt/presentation.xml": "<p/>"}), 1<<20); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("no slides: %v", err)
 	}
-	if _, err := Pptx(data[:40], 1<<20); !errors.Is(err, ErrMalformed) {
+	if _, err := pptx(data[:40], 1<<20); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("truncated: %v", err)
 	}
 }
@@ -192,7 +192,7 @@ func TestZipBombIsRefused(t *testing.T) {
 	if buf.Len() > 1<<20 {
 		t.Fatalf("the fixture did not compress: %d bytes", buf.Len())
 	}
-	_, err := Docx(buf.Bytes(), 1<<20)
+	_, err := docx(buf.Bytes(), 1<<20)
 	if !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("want ErrTooLarge, got %v", err)
 	}
@@ -238,7 +238,7 @@ func pdfOf(t *testing.T, pages ...string) []byte {
 
 func TestPDF(t *testing.T) {
 	data := pdfOf(t, "Hello from page one", "And page two")
-	res, err := PDF(data, 1<<20)
+	res, err := readPDF(data, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestPDF(t *testing.T) {
 	if !strings.Contains(res.Text, "\f") {
 		t.Fatalf("pages are separated: %q", res.Text)
 	}
-	if res, err := PDF(data, 8); err != nil || !res.Truncated || len(res.Text) > 8 {
+	if res, err := readPDF(data, 8); err != nil || !res.Truncated || len(res.Text) > 8 {
 		t.Fatalf("bounded: %+v %v", res, err)
 	}
 	for name, bad := range map[string][]byte{
@@ -257,7 +257,7 @@ func TestPDF(t *testing.T) {
 		"empty":     nil,
 		"xref lies": bytes.Replace(data, []byte("startxref\n"), []byte("startxref\n9"), 1),
 	} {
-		if _, err := PDF(bad, 1<<20); !errors.Is(err, ErrMalformed) {
+		if _, err := readPDF(bad, 1<<20); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: want ErrMalformed, got %v", name, err)
 		}
 	}
@@ -271,16 +271,16 @@ func TestStripHTML(t *testing.T) {
 <table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>
 <ul><li>first</li><li>second</li></ul>
 <p>Line<br>break</p></body></html>`
-	got := StripHTML(in)
+	got := stripHTML(in)
 	want := "Heading\n\nOne & two, three four.\n\na\tb\n\nc\td\n\nfirst\n\nsecond\n\nLine\nbreak"
 	if got != want {
 		t.Fatalf("strip:\n%q\nwant\n%q", got, want)
 	}
-	if r, err := Text(KindHTML, []byte("<p>x</p>"), 100); err != nil || r.Text != "x" {
+	if r, err := text(KindHTML, []byte("<p>x</p>"), 100); err != nil || r.Text != "x" {
 		t.Fatalf("Text html: %v %q", err, r.Text)
 	}
 	// Unterminated markup does not hang or panic.
-	_ = StripHTML(strings.Repeat("<div <p <<", 1000) + "<script>" + strings.Repeat("x", 1000))
+	_ = stripHTML(strings.Repeat("<div <p <<", 1000) + "<script>" + strings.Repeat("x", 1000))
 }
 
 func TestKindAndBounds(t *testing.T) {
@@ -304,15 +304,15 @@ func TestKindAndBounds(t *testing.T) {
 			t.Errorf("Kind(%q, %q) = %q, want %q", tc.name, tc.mime, got, tc.want)
 		}
 	}
-	if _, err := Text("", []byte("x"), 10); !errors.Is(err, ErrUnsupported) {
+	if _, err := text("", []byte("x"), 10); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("unknown kind: %v", err)
 	}
 	// The bound never splits a rune.
-	r, _ := Text(KindText, []byte("héllo"), 2)
+	r, _ := text(KindText, []byte("héllo"), 2)
 	if r.Text != "h" || !r.Truncated {
 		t.Fatalf("rune boundary: %+v", r)
 	}
-	if _, err := Text(KindText, []byte("x"), 0); err == nil {
+	if _, err := text(KindText, []byte("x"), 0); err == nil {
 		t.Fatal("a zero bound is refused")
 	}
 }
@@ -327,7 +327,7 @@ func FuzzExtractors(f *testing.F) {
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		for _, k := range []string{KindDocx, KindXlsx, KindPptx, KindPDF, KindHTML, KindText} {
-			_, _ = Text(k, data, 4096)
+			_, _ = text(k, data, 4096)
 		}
 	})
 }

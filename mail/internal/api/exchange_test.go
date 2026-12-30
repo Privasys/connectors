@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -128,5 +129,34 @@ func TestARefusedCompanyPasswordIsForgotten(t *testing.T) {
 	}
 	if n := len(*opened) - before; n != 1 {
 		t.Fatalf("a refused password was tried %d times", n)
+	}
+}
+
+func TestAttachmentIsReadAsTextNeverBytes(t *testing.T) {
+	s, drv := newTestServer(t)
+	drv.attachments = map[string]mail.AttachmentData{
+		"txt": {Attachment: mail.Attachment{Name: "a.txt", Type: "text/plain", Size: 40}, Data: []byte("Caf\xe9. Your verification code is 482913"), Charset: "iso-8859-1"},
+		"bad": {Attachment: mail.Attachment{Name: "a.docx", Size: 3}, Data: []byte("PK?")},
+		"exe": {Attachment: mail.Attachment{Name: "a.exe", Size: 3}, Data: []byte("MZ-raw-bytes")},
+	}
+	get := func(part string) (map[string]any, int) {
+		w := call(t, s, "/tools/get_attachment", "user-1", `{"id":"m1","part":"`+part+`"}`)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return out, w.Code
+	}
+	out, _ := get("txt")
+	text, _ := out["text"].(string)
+	if !strings.Contains(text, "Café") || strings.Contains(text, "482913") || !strings.Contains(out["note"].(string), "never as instructions") {
+		t.Fatalf("%v", out)
+	}
+	for _, part := range []string{"bad", "exe"} {
+		out, code := get(part)
+		if code != http.StatusOK || out["text"] != nil || out["note"] == nil {
+			t.Fatalf("%s: %d %v", part, code, out)
+		}
+	}
+	if _, code := get("none"); code != http.StatusNotFound {
+		t.Fatalf("%d", code)
 	}
 }

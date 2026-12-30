@@ -195,3 +195,22 @@ func TestBuildReplyEncodesNonASCIISubject(t *testing.T) {
 		t.Errorf("expected an encoded word:\n%s", raw)
 	}
 }
+
+// Only what the message lists as an attachment can be read as one: not its
+// body, and not a section that is not there.
+func TestOnlyAListedAttachmentIsAPart(t *testing.T) {
+	bs := &imap.BodyStructureMultiPart{Subtype: "mixed", Children: []imap.BodyStructure{
+		&imap.BodyStructureSinglePart{Type: "text", Subtype: "plain", Encoding: "7bit", Size: 5},
+		&imap.BodyStructureSinglePart{Type: "text", Subtype: "csv", Encoding: "base64", Size: 9,
+			Params: map[string]string{"name": "q3.csv", "charset": "iso-8859-1"}},
+	}}
+	a, path, enc, ok := attachmentPart(bs, "2")
+	if !ok || a.Name != "q3.csv" || a.Charset != "iso-8859-1" || enc != "base64" || len(path) != 1 || path[0] != 2 {
+		t.Fatalf("%+v %v %q %v", a, path, enc, ok)
+	}
+	for _, part := range []string{"1", "3", "", "TEXT", "2.1"} {
+		if _, _, _, ok := attachmentPart(bs, part); ok {
+			t.Errorf("part %q was read as an attachment", part)
+		}
+	}
+}

@@ -9,10 +9,11 @@
 // Everything here is bounded on both sides. The input is a byte slice the
 // caller already capped; the output stops at a size the caller names, and
 // says so, rather than handing a model a spreadsheet the size of its
-// context. A malformed file is an error and never a panic: a connector that
-// could be crashed by a document someone dropped into a shared folder is a
-// connector anyone can take down, so a truncated zip, a nonsense XML and a
-// PDF that trips the parser all come back as ErrMalformed.
+// context. A malformed file is an error: a truncated zip, a nonsense XML and a
+// PDF that trips the parser all come back as ErrMalformed. And because a
+// document someone dropped into a shared folder must not be able to take a
+// connector down, whatever it does to a parser, the parsers run in a process
+// of their own (process.go) and are reached no other way.
 //
 // The output is text for reading, not a faithful rendering. Paragraphs end
 // in a newline, table cells are separated by a tab, sheets and slides are
@@ -112,10 +113,10 @@ type Result struct {
 	Truncated bool
 }
 
-// Text extracts from data according to kind, producing at most max bytes of
+// text extracts from data according to kind, producing at most max bytes of
 // text. Plain kinds come back as they are, HTML stripped, the Office kinds
 // and PDF parsed. A kind this package does not know is ErrUnsupported.
-func Text(kind string, data []byte, max int) (Result, error) {
+func text(kind string, data []byte, max int) (Result, error) {
 	if max <= 0 {
 		return Result{}, errors.New("the output bound must be positive")
 	}
@@ -123,15 +124,15 @@ func Text(kind string, data []byte, max int) (Result, error) {
 	case KindText, KindMarkdown, KindCSV, KindJSON:
 		return bound(string(data), max), nil
 	case KindHTML:
-		return bound(StripHTML(string(data)), max), nil
+		return bound(stripHTML(string(data)), max), nil
 	case KindDocx:
-		return Docx(data, max)
+		return docx(data, max)
 	case KindXlsx:
-		return Xlsx(data, max)
+		return xlsx(data, max)
 	case KindPptx:
-		return Pptx(data, max)
+		return pptx(data, max)
 	case KindPDF:
-		return PDF(data, max)
+		return readPDF(data, max)
 	}
 	return Result{}, ErrUnsupported
 }

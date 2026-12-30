@@ -5,6 +5,7 @@ package ews
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -141,7 +142,10 @@ type message struct {
 	Items struct {
 		List []Item `xml:",any"`
 	} `xml:"Items"`
-	Calendars    []CalendarFolder `xml:"Folders>CalendarFolder"`
+	Calendars   []CalendarFolder `xml:"Folders>CalendarFolder"`
+	Attachments struct {
+		List []Attachment `xml:",any"`
+	} `xml:"Attachments"`
 	Conversation struct {
 		Nodes []struct {
 			Items struct {
@@ -336,6 +340,29 @@ func (c *Client) Conversation(ctx context.Context, id string) ([]string, error) 
 		}
 	}
 	return out, nil
+}
+
+// GetAttachment reads one attachment: a file's bytes, or the message that
+// was attached.
+func (c *Client) GetAttachment(ctx context.Context, id string) (Attachment, []byte, error) {
+	m, err := c.one(ctx, `<m:GetAttachment><m:AttachmentShape><t:BodyType>Text</t:BodyType></m:AttachmentShape><m:AttachmentIds><t:AttachmentId Id="`+
+		esc(id)+`"/></m:AttachmentIds></m:GetAttachment>`, maxAttachmentAnswer)
+	if err != nil {
+		return Attachment{}, nil, err
+	}
+	if len(m.Attachments.List) == 0 {
+		return Attachment{}, nil, ErrNotFound
+	}
+	a := m.Attachments.List[0]
+	raw, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(a.Content), ""))
+	if err != nil {
+		return Attachment{}, nil, fmt.Errorf("%w: the attachment is not readable", ErrUnreachable)
+	}
+	a.Content = ""
+	if len(raw) > MaxAttachment {
+		return Attachment{}, nil, ErrTooLarge
+	}
+	return a, raw, nil
 }
 
 // Calendars lists the mailbox's calendars, the default one first.

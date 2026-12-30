@@ -12,11 +12,20 @@ import (
 	"strings"
 )
 
-// Xlsx reads a workbook sheet by sheet, each headed by its name and written
+// Counted, because an empty string or an empty cell costs memory and time
+// and next to nothing in the file.
+const (
+	maxStrings = 1 << 20
+	maxCells   = 4 << 20
+	maxSheets  = 1000
+	maxColumns = 16384 // Excel's own
+)
+
+// xlsx reads a workbook sheet by sheet, each headed by its name and written
 // as CSV rows: the shared strings resolved, inline strings and numbers as
 // they are, formulas by their cached value. Empty cells between filled
 // ones are kept so columns stay aligned; empty rows are dropped.
-func Xlsx(data []byte, max int) (Result, error) {
+func xlsx(data []byte, max int) (Result, error) {
 	c, err := openContainer(data)
 	if err != nil {
 		return Result{}, err
@@ -32,7 +41,11 @@ func Xlsx(data []byte, max int) (Result, error) {
 	if len(sheets) == 0 {
 		return Result{}, ErrMalformed
 	}
+	if len(sheets) > maxSheets {
+		return Result{}, ErrTooLarge
+	}
 	w := &writer{max: max}
+	cells := maxCells
 	for i, sh := range sheets {
 		part, err := c.part(sh.part)
 		if err != nil {
@@ -45,7 +58,7 @@ func Xlsx(data []byte, max int) (Result, error) {
 			w.write("\n")
 		}
 		w.write("## " + sh.name + "\n")
-		if err := sheetRows(part, shared, w); err != nil {
+		if err := sheetRows(part, shared, w, &cells); err != nil {
 			return Result{}, err
 		}
 		if w.full() {
@@ -64,7 +77,7 @@ func sharedStrings(c *container) ([]string, error) {
 	}
 	var out []string
 	var cur strings.Builder
-	inSI, inT := false, false
+	inSI, inT, over := false, false, false
 	err = xmlTokens(part, func(t xml.Token) bool {
 		switch e := t.(type) {
 		case xml.StartElement:
@@ -78,6 +91,10 @@ func sharedStrings(c *container) ([]string, error) {
 		case xml.EndElement:
 			switch local(e.Name) {
 			case "si":
+				if len(out) == maxStrings {
+					over = true
+					return true
+				}
 				out = append(out, cur.String())
 				inSI = false
 			case "t":
@@ -90,6 +107,9 @@ func sharedStrings(c *container) ([]string, error) {
 		}
 		return false
 	})
+	if over {
+		return nil, ErrTooLarge
+	}
 	return out, err
 }
 
@@ -154,7 +174,7 @@ func workbookSheets(c *container) ([]sheet, error) {
 }
 
 // sheetRows writes one worksheet as CSV.
-func sheetRows(part []byte, shared []string, w *writer) error {
+func sheetRows(part []byte, shared []string, w *writer, cells *int) error {
 	var (
 		row     []string
 		col     int    // the next column to fill, zero-based
@@ -183,6 +203,9 @@ func sheetRows(part []byte, shared []string, w *writer) error {
 		col = 0
 	}
 	place := func(v string) {
+		if cellCol >= maxColumns {
+			return
+		}
 		for col < cellCol {
 			row = append(row, "")
 			col++
@@ -198,6 +221,10 @@ func sheetRows(part []byte, shared []string, w *writer) error {
 				row = row[:0]
 				col = 0
 			case "c":
+				if *cells--; *cells < 0 {
+					w.truncated = true
+					return true
+				}
 				cellT = attr(e, "t")
 				cellCol = columnIndex(attr(e, "r"))
 				if cellCol < col {

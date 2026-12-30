@@ -7,11 +7,11 @@ import (
 	"encoding/xml"
 )
 
-// Docx reads a Word document: the paragraphs of word/document.xml in order,
+// docx reads a Word document: the paragraphs of word/document.xml in order,
 // with table cells separated by tabs and rows by newlines. Headers,
 // footers, footnotes and comments are other parts and are left out: they
 // are rarely what a reader wants and often repeat on every page.
-func Docx(data []byte, max int) (Result, error) {
+func docx(data []byte, max int) (Result, error) {
 	c, err := openContainer(data)
 	if err != nil {
 		return Result{}, err

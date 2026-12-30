@@ -44,6 +44,7 @@ type fakeDriver struct {
 	drafted     mail.Draft
 	msg         mail.Message
 	closed      bool
+	attachments map[string]mail.AttachmentData
 	fail        error
 }
 
@@ -80,6 +81,14 @@ func (f *fakeDriver) Changes(context.Context, string, time.Duration) ([]mail.Cha
 	return nil, "1", nil
 }
 func (f *fakeDriver) Close() error { f.closed = true; return nil }
+func (f *fakeDriver) Attachment(_ context.Context, _, part string) (mail.AttachmentData, error) {
+	a, ok := f.attachments[part]
+	if !ok {
+		return mail.AttachmentData{}, mail.ErrNotFound
+	}
+	return a, nil
+}
+
 func newTestServer(t *testing.T) (*Server, *fakeDriver) {
 	t.Helper()
 	return newServer(t, false)

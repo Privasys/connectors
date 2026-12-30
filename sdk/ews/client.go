@@ -56,6 +56,10 @@ var (
 
 const (
 	maxAnswer = 16 << 20
+	// MaxAttachment bounds one attachment's own bytes.
+	MaxAttachment = 20 << 20
+	// base64 is a third larger, and the envelope around it is small.
+	maxAttachmentAnswer = MaxAttachment/3*4 + 1<<20
 
 	callTimeout = 60 * time.Second
 )

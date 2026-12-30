@@ -419,7 +419,7 @@ func (s *Server) search(ctx context.Context, _ string, drv cloud.Driver, body js
 // getFile is the metadata and a page of the text. What the text is depends
 // on the kind: as it is, stripped, extracted, or exported by the provider.
 // Anything else is metadata with a sentence saying why.
-func (s *Server) getFile(ctx context.Context, _ string, drv cloud.Driver, body json.RawMessage) (any, error) {
+func (s *Server) getFile(ctx context.Context, sub string, drv cloud.Driver, body json.RawMessage) (any, error) {
 	var req struct {
 		ID     string `json:"id"`
 		Offset int    `json:"offset"`
@@ -433,7 +433,16 @@ func (s *Server) getFile(ctx context.Context, _ string, drv cloud.Driver, body j
 	if req.Offset < 0 {
 		return nil, connector.Errorf(http.StatusBadRequest, "offset must not be negative")
 	}
-	c, err := drv.Fetch(ctx, req.ID, cloud.MaxDownload)
+	// Before the fetch: a file held in memory is what is being rationed.
+	slot, err := extract.Enter(ctx, sub)
+	if errors.Is(err, extract.ErrBusy) {
+		return nil, connector.Errorf(http.StatusServiceUnavailable, "%v", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer slot.Leave()
+	c, err := drv.Fetch(slot.Context(), req.ID, cloud.MaxDownload)
 	out := map[string]any{"file": c.Item}
 	switch {
 	case err == nil:
@@ -457,19 +466,21 @@ func (s *Server) getFile(ctx context.Context, _ string, drv cloud.Driver, body j
 		if strings.HasPrefix(c.MIME, "text/csv") {
 			kind = "export-csv"
 		}
-		text, _ = extract.Text(extract.KindText, c.Data, maxText)
+		text, _ = slot.Text(extract.KindText, c.Data, maxText)
 	} else {
 		kind = extract.Kind(c.Item.Name, c.MIME)
 		if kind == "" {
 			out["note"] = "no text can be read from this kind of file (" + firstNonEmpty(c.MIME, "unknown type") + "), so only its metadata is here"
 			return out, nil
 		}
-		text, err = extract.Text(kind, c.Data, maxText)
+		text, err = slot.Text(kind, c.Data, maxText)
 		if err != nil {
 			switch {
-			case errors.Is(err, extract.ErrMalformed), errors.Is(err, extract.ErrTooLarge):
+			case errors.Is(err, extract.ErrMalformed), errors.Is(err, extract.ErrTooLarge), errors.Is(err, extract.ErrTooSlow):
 				out["note"] = "the file could not be read as " + kind + " (" + err.Error() + "), so only its metadata is here"
 				return out, nil
+			case errors.Is(err, extract.ErrBusy):
+				return nil, connector.Errorf(http.StatusServiceUnavailable, "%v", err)
 			case errors.Is(err, extract.ErrUnsupported):
 				out["note"] = "no text can be read from this kind of file, so only its metadata is here"
 				return out, nil

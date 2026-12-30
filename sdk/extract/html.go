@@ -38,9 +38,9 @@ var (
 // private-use rune no document contains as text.
 const cellMark = ""
 
-// StripHTML reduces a document to its text: no tags, entities decoded,
+// stripHTML reduces a document to its text: no tags, entities decoded,
 // block elements as line breaks, cells as tabs, whitespace collapsed.
-func StripHTML(s string) string {
+func stripHTML(s string) string {
 	s = htmlDrop.ReplaceAllString(s, " ")
 	s = htmlComment.ReplaceAllString(s, " ")
 	s = htmlBlock.ReplaceAllString(s, "\n")

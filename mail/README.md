@@ -47,7 +47,21 @@ which covers years of mail that this service does not hold a byte of.
 What an agent receives is not the raw MIME. The connector reads the first
 non-attachment `text/plain` leaf, falling back to `text/html`, decodes the
 transfer encoding, converts the charset, removes the quoted history and the
-signature, and strips credentials. Attachments are listed, never fetched.
+signature, and strips credentials.
+
+Attachments are listed with the message. `get_attachment` reads one, on every
+provider, and answers with text only: the connector extracts it from Word,
+Excel, PowerPoint, PDF, HTML and plain text files, and the text passes the same
+credential filter as a body. The file itself never leaves this process. An
+attachment is at most 20 MB. A picture, a scan or an archive is answered with a
+note that it cannot be read.
+
+The sender chose the file, so it is not opened in this process. The service
+starts itself again to read that one file, with no environment, none of its
+connections and no credential, 256 MB of memory and 15 seconds of processor
+time, and kills it after 20 seconds. A file that exhausts or crashes its reader
+is one that cannot be read, and nothing else stops. One person has one file
+read at a time, and the service three.
 
 The credential filter is the connector's job rather than the skill's, because
 it must hold when the model has been talked into something. The attack it
@@ -172,8 +186,8 @@ and asks for their company password; no password goes to a server the holder has
 not been shown. A company that also uses Microsoft 365 is first asked where
 this mailbox is.
 
-- **Read-only.** Messages, conversations, search, sent mail and the change
-  feed. The Exchange client has no operation that changes a mailbox,
+- **Read-only.** Messages, conversations, search, sent mail, attachments and
+  the change feed. The Exchange client has no operation that changes a mailbox,
   and a test fails if one is ever named. Drafts, labels and read marks answer
   that this mailbox is read-only.
 - **The sign-in is NTLM** (version 2, bound to the TLS connection), which is
@@ -214,9 +228,9 @@ same way, as a 502 with the same sentence.
 | Path | Who calls it |
 |---|---|
 | `GET /` | anyone: what this service is, and that there is no page to connect on |
-| `POST /tools/*` | the attested agent, eleven tools, see `privasys.json` |
+| `POST /tools/*` | the attested agent, twelve tools, see `privasys.json` |
 | `GET /api/v1/mcp/tools` | the agent's MCP client: the catalogue |
-| `POST /api/v1/mcp/tools/*` | the same eleven tools, at the path that client calls |
+| `POST /api/v1/mcp/tools/*` | the same twelve tools, at the path that client calls |
 | `GET /v1/capabilities/setup` | the wallet: what the holder must answer |
 | `POST /v1/capabilities` | the wallet, as the holder: connect and mint on one tap |
 | `GET /v1/oauth/start`, `GET /v1/oauth/callback` | the holder's browser, held by the wallet: the Google or Microsoft sign-in |

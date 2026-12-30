@@ -649,6 +649,82 @@ func (d *Driver) get(id string, maxBytes int) (mail.Message, error) {
 	return out, nil
 }
 
+// maxAttachment bounds what one attachment may be on the wire, encoded.
+const maxAttachment = 28 << 20
+
+// Attachment fetches one part the message lists as an attachment.
+func (d *Driver) Attachment(ctx context.Context, id, part string) (mail.AttachmentData, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	mid, err := decodeID(id)
+	if err != nil {
+		return mail.AttachmentData{}, err
+	}
+	sd, err := d.selectBox(mid.Folder, true)
+	if err != nil {
+		return mail.AttachmentData{}, err
+	}
+	if sd.UIDValidity != mid.UIDValidity {
+		return mail.AttachmentData{}, fmt.Errorf("%w: the mailbox was recreated since this id was issued", mail.ErrNotFound)
+	}
+	msgs, err := d.cl.Fetch(imap.UIDSetNum(mid.UID), metaOptions()).Collect()
+	if err != nil {
+		return mail.AttachmentData{}, fmt.Errorf("%w: %v", mail.ErrUnreadable, err)
+	}
+	if len(msgs) == 0 || msgs[0].BodyStructure == nil {
+		return mail.AttachmentData{}, mail.ErrNotFound
+	}
+	out, path, enc, ok := attachmentPart(msgs[0].BodyStructure, part)
+	if !ok {
+		return mail.AttachmentData{}, fmt.Errorf("%w: the message has no attachment with that part", mail.ErrNotFound)
+	}
+	if out.Size > maxAttachment {
+		return out, mail.ErrTooLarge
+	}
+	// A server that sends slowly, or stops, ends with the caller's time: the
+	// connection is closed under the fetch, and the next call dials again.
+	cl := d.cl
+	defer context.AfterFunc(ctx, func() { _ = cl.Close() })()
+	got, err := d.cl.Fetch(imap.UIDSetNum(mid.UID), &imap.FetchOptions{
+		UID: true,
+		BodySection: []*imap.FetchItemBodySection{{
+			Part: path, Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: maxAttachment + 1},
+		}},
+	}).Collect()
+	if err != nil {
+		return out, fmt.Errorf("%w: %v", mail.ErrUnreadable, err)
+	}
+	if len(got) == 0 || len(got[0].BodySection) == 0 {
+		return out, mail.ErrNotFound
+	}
+	raw := got[0].BodySection[0].Bytes
+	if len(raw) > maxAttachment {
+		return out, mail.ErrTooLarge
+	}
+	out.Data = []byte(mailtext.Decode(raw, enc, ""))
+	return out, nil
+}
+
+// attachmentPart finds the part among those attachments lists, and nowhere
+// else: this is not a way to read an arbitrary section of a message.
+func attachmentPart(bs imap.BodyStructure, part string) (out mail.AttachmentData, path []int, enc string, ok bool) {
+	for _, a := range attachments(bs) {
+		if a.Part == part {
+			out.Attachment, ok = a, true
+		}
+	}
+	if !ok {
+		return out, nil, "", false
+	}
+	bs.Walk(func(p []int, node imap.BodyStructure) bool {
+		if sp, single := node.(*imap.BodyStructureSinglePart); single && pathKey(p) == part {
+			path, enc, out.Charset = append([]int(nil), p...), sp.Encoding, sp.Params["charset"]
+		}
+		return true
+	})
+	return out, path, enc, path != nil
+}
+
 func (d *Driver) Thread(ctx context.Context, id string, maxBytes int) ([]mail.Message, error) {
 	root, err := d.Get(ctx, id, maxBytes)
 	if err != nil {

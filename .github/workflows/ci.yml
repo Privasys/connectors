@@ -34,6 +34,11 @@ jobs:
       - name: Test
         run: go test ./... -race -count=1
 
+      # Again as it ships: the race detector takes memory of its own, and
+      # what is tested here is a memory bound.
+      - name: Test the document reader within its bounds
+        run: go test ./extract -count=1
+
   # Every directory with a privasys.json is a connector. Found from the tree
   # rather than listed here, so adding a connector never edits this file and
   # two connectors added in the same week never fight over one line.

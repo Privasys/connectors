@@ -21,11 +21,17 @@ import (
 	"github.com/Privasys/connectors/files/internal/config"
 	"github.com/Privasys/connectors/files/internal/store"
 	"github.com/Privasys/connectors/sdk/configure"
+	"github.com/Privasys/connectors/sdk/extract"
 	"github.com/Privasys/connectors/sdk/grant"
 	"github.com/Privasys/connectors/sdk/holder"
 )
 
 func main() {
+	// Started again by the service itself to read one document, and nothing
+	// else: before anything is configured, opened or logged.
+	if extract.Worker() {
+		return
+	}
 	log.SetFlags(log.LstdFlags | log.LUTC)
 
 	port := os.Getenv("PORT")

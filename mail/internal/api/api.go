@@ -346,6 +346,7 @@ func (s *Server) Routes() *http.ServeMux {
 	// here: a holder who approved read-only must not find the agent labelling.
 	s.tool(m, "/tools/list_messages", grant.Read, s.listMessages)
 	s.tool(m, "/tools/get_message", grant.Read, s.getMessage)
+	s.tool(m, "/tools/get_attachment", grant.Read, s.getAttachment)
 	s.tool(m, "/tools/get_thread", grant.Read, s.getThread)
 	s.tool(m, "/tools/search", grant.Read, s.search)
 	s.tool(m, "/tools/list_sent", grant.Read, s.listSent)
@@ -399,6 +400,8 @@ func (s *Server) tool(m *http.ServeMux, path string, need grant.Permission, h ha
 				return nil, store.ErrNoAccount
 			case errors.Is(err, mail.ErrReadOnly):
 				return nil, connector.Errorf(http.StatusUnprocessableEntity, "%v", err)
+			case errors.Is(err, mail.ErrTooLarge):
+				return nil, connector.Errorf(http.StatusRequestEntityTooLarge, "%v; tell the user, who can open it in their own mail app", err)
 			case errors.Is(err, mail.ErrNotFound):
 				return nil, connector.Errorf(http.StatusNotFound, "%v", err)
 			case errors.Is(err, mail.ErrUnreadable):

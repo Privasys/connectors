@@ -46,6 +46,9 @@ var ErrUnreadable = errors.New("message cannot be read from the server")
 var ErrReadOnly = errors.New("this mailbox is connected read-only: it is on the user's company's own Exchange server, where this service cannot label, mark or draft anything. " +
 	"Give the user the text here instead, for them to use in their own mail app")
 
+// ErrTooLarge is an attachment past what this service will fetch.
+var ErrTooLarge = errors.New("the attachment is larger than this service will fetch")
+
 // Address is one participant. Name is often empty and never trusted for
 // identity; Addr is what anything routes on.
 type Address struct {
@@ -108,6 +111,18 @@ type Attachment struct {
 	Type string `json:"type"`
 	Size int64  `json:"size"`
 	Part string `json:"part"`
+}
+
+// AttachmentData is one attachment as the driver fetched it. It stays inside
+// the connector: the agent is given text extracted from it, never the bytes.
+type AttachmentData struct {
+	Attachment
+	Data []byte
+	// Charset is what a text part declares, "" otherwise.
+	Charset string
+	// Text is set when the provider hands over text itself: a message
+	// attached to a message.
+	Text string
 }
 
 // Draft is a reply the user will read and send themselves. There is no Send:
@@ -173,6 +188,10 @@ type Driver interface {
 
 	// Thread returns the conversation a message belongs to, oldest first.
 	Thread(ctx context.Context, id string, maxBytes int) ([]Message, error)
+
+	// Attachment fetches one attachment a message lists, bounded, without
+	// marking the message read.
+	Attachment(ctx context.Context, id, part string) (AttachmentData, error)
 
 	// Search runs the PROVIDER's own search. Deliberately not ours: providers
 	// index years of mail and we hold none of it.

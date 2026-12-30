@@ -12,7 +12,7 @@ import (
 
 var slidePart = regexp.MustCompile(`^ppt/slides/slide([0-9]+)\.xml$`)
 
-// Pptx reads a presentation slide by slide, each headed by its number, the
+// pptx reads a presentation slide by slide, each headed by its number, the
 // text runs of every shape in the order they appear and one paragraph per
 // line. Notes are a separate part and are left out.
 //
@@ -21,7 +21,7 @@ var slidePart = regexp.MustCompile(`^ppt/slides/slide([0-9]+)\.xml$`)
 // numbers match it in every deck saved by PowerPoint and Google Slides, and
 // a deck whose slides were reordered by hand in the zip is not a case worth
 // a second parser.
-func Pptx(data []byte, max int) (Result, error) {
+func pptx(data []byte, max int) (Result, error) {
 	c, err := openContainer(data)
 	if err != nil {
 		return Result{}, err

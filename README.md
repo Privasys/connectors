@@ -106,8 +106,9 @@ files, Zoom and Teams transcripts) are tested against fakes of each provider;
 their first runs against the real ones are next. Each connector's README says
 exactly what its tests cover.
 
-Mailboxes and calendars on a company's own Exchange server are in the code and
-not in the deployed release. They have only been run against a fake server.
+Reading attachments, and mailboxes and calendars on a company's own Exchange
+server, are in the code and not in the deployed release. The Exchange part has
+only been run against a fake server.
 
 Not built yet:
 

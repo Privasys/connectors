@@ -340,6 +340,7 @@ func TestRequestsEscapeWhatTheyCarry(t *testing.T) {
 	evil := `"/></t:x><m:DeleteItem>`
 	_, _, _ = c.FindItems(context.Background(), Folder{ID: evil}, Find{Limit: 1, Query: evil})
 	_, _, _ = c.GetItems(context.Background(), []string{evil}, []string{"item:Subject"})
+	_, _, _ = c.GetAttachment(context.Background(), evil)
 	_, _ = c.Conversation(context.Background(), evil)
 	seen := 0
 	for _, b := range e.bodies {
@@ -351,7 +352,7 @@ func TestRequestsEscapeWhatTheyCarry(t *testing.T) {
 			t.Fatalf("a value became markup: %s", b)
 		}
 	}
-	if seen != 3 {
+	if seen != 4 {
 		t.Fatalf("%d requests reached the server", seen)
 	}
 }

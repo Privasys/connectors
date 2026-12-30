@@ -5,6 +5,7 @@ package ewsdrv
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
@@ -56,6 +57,9 @@ func (b *mailbox) answer(op, req string) string {
 	case "GetConversationItems":
 		return ewstest.OK(op, `<m:Conversation><t:ConversationNodes><t:ConversationNode><t:Items><t:Message><t:ItemId Id="old"/></t:Message></t:Items></t:ConversationNode>`+
 			`<t:ConversationNode><t:Items><t:Message><t:ItemId Id="new"/></t:Message></t:Items></t:ConversationNode></t:ConversationNodes></m:Conversation>`)
+	case "GetAttachment":
+		return ewstest.OK(op, `<m:Attachments><t:FileAttachment><t:AttachmentId Id="att"/><t:Name>notes.txt</t:Name><t:Content>`+
+			base64.StdEncoding.EncodeToString([]byte(b.content))+`</t:Content></t:FileAttachment></m:Attachments>`)
 	}
 	return ""
 }
@@ -117,6 +121,27 @@ func TestListAndRead(t *testing.T) {
 	}
 	if _, err := d.List(ctx, mail.ListOptions{Folder: "Board minutes"}); !errors.Is(err, mail.ErrNotFound) {
 		t.Errorf("an unknown folder: %v", err)
+	}
+}
+
+func TestAttachmentOnlyFromTheMessageThatListsIt(t *testing.T) {
+	d, b := open(t)
+	ctx := context.Background()
+	a, err := d.Attachment(ctx, encodeID("new"), "att")
+	if err != nil || string(a.Data) != "hello" || a.Name != "notes.txt" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	before := len(b.requests)
+	if _, err := d.Attachment(ctx, encodeID("old"), "att"); !errors.Is(err, mail.ErrNotFound) {
+		t.Fatalf("an attachment of another message: %v", err)
+	}
+	if _, err := d.Attachment(ctx, encodeID("new"), "huge"); !errors.Is(err, mail.ErrTooLarge) {
+		t.Fatalf("too large: %v", err)
+	}
+	for _, r := range b.requests[before:] {
+		if strings.Contains(r, "<m:GetAttachment>") {
+			t.Fatal("a refused attachment was fetched")
+		}
 	}
 }
 

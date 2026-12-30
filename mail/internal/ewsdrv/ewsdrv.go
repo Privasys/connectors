@@ -327,6 +327,39 @@ func (d *Driver) Sent(ctx context.Context, limit int, since time.Time) ([]mail.M
 	return out, nil
 }
 
+// Attachment reads one attachment of one message. The part must be one the
+// message lists: an attachment id alone does not say what it came from.
+func (d *Driver) Attachment(ctx context.Context, id, part string) (mail.AttachmentData, error) {
+	it, err := d.item(ctx, id, []string{"item:Attachments"})
+	if err != nil {
+		return mail.AttachmentData{}, err
+	}
+	for _, a := range attachments(it) {
+		if a.Part != part {
+			continue
+		}
+		if a.Size > ews.MaxAttachment {
+			return mail.AttachmentData{Attachment: a}, mail.ErrTooLarge
+		}
+		got, data, err := d.c.GetAttachment(ctx, part)
+		if errors.Is(err, ews.ErrTooLarge) {
+			return mail.AttachmentData{Attachment: a}, mail.ErrTooLarge
+		}
+		if err != nil {
+			return mail.AttachmentData{Attachment: a}, known(err)
+		}
+		out := mail.AttachmentData{Attachment: a, Data: data}
+		if got.Message != nil {
+			m := message(*got.Message, maxAttachedMessage)
+			out.Text = "From: " + m.From.Name + " <" + m.From.Addr + ">\nSubject: " + m.Subject + "\n\n" + m.Text
+		}
+		return out, nil
+	}
+	return mail.AttachmentData{}, fmt.Errorf("%w: the message has no attachment with that part", mail.ErrNotFound)
+}
+
+const maxAttachedMessage = 256 << 10
+
 // ---------------------------------------------------------------- changes
 
 // The cursor is the arrival time of the newest message seen, by the SERVER's
