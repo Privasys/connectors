@@ -11,6 +11,8 @@
 package store
 
 import (
+	"crypto/sha256"
+	"slices"
 	"time"
 
 	"github.com/Privasys/connectors/sdk/credential"
@@ -37,11 +39,48 @@ type Account struct {
 	RefreshToken string    `json:"-"`
 	AccessToken  string    `json:"-"`
 	Expiry       time.Time `json:"-"`
+
+	// replaced holds hashes of the refresh tokens this one succeeded in this
+	// process, oldest first, so that a wallet still holding one of them can
+	// be told from one that never had any.
+	replaced [][sha256.Size]byte
+}
+
+// maxReplaced bounds the list. A provider renews hourly at most, so this is
+// several weeks of constant use; an older token goes to the provider.
+const maxReplaced = 1000
+
+// Renew takes the tokens a renewal answered with, remembering the refresh
+// token they replace. A provider that does not rotate it may answer with none.
+func (a *Account) Renew(refreshToken, accessToken string, expiry time.Time) {
+	a.AccessToken, a.Expiry = accessToken, expiry
+	if refreshToken == "" || refreshToken == a.RefreshToken {
+		return
+	}
+	if a.RefreshToken != "" {
+		kept := a.replaced
+		if len(kept) >= maxReplaced {
+			kept = kept[len(kept)-maxReplaced+1:]
+		}
+		// A new slice: accounts are copied by value and must not share one.
+		a.replaced = append(append(make([][sha256.Size]byte, 0, len(kept)+1), kept...), sha256.Sum256([]byte(a.RefreshToken)))
+	}
+	a.RefreshToken = refreshToken
+}
+
+// Issued says the refresh token is this account's current one, or one it
+// succeeded here.
+func (a Account) Issued(refreshToken string) bool {
+	if refreshToken == "" || a.RefreshToken == "" {
+		return false
+	}
+	h := sha256.Sum256([]byte(refreshToken))
+	return h == sha256.Sum256([]byte(a.RefreshToken)) || slices.Contains(a.replaced, h)
 }
 
 // Redacted is the account as anything outside this package may see it.
 func (a Account) Redacted() Account {
-	a.RefreshToken, a.AccessToken = "", ""
+	a.RefreshToken, a.AccessToken, a.replaced = "", "", nil
 	a.Expiry = time.Time{}
 	return a
 }

@@ -150,12 +150,10 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (string, map[string]any, error) {
 	user := credential.Account(str(answers, "user"))
 	if user != "" && onlyAddress(answers) {
-		if acct, err := p.s.credStore().Get(r.Context(), sub, user); err == nil {
-			var keep map[string]any
-			if acct.RefreshToken != "" {
-				keep = map[string]any{"refresh_token": acct.RefreshToken, "provider": acct.Provider}
-			}
-			return user, keep, nil
+		if _, err := p.s.credStore().Get(r.Context(), sub, user); err == nil {
+			// Naming an account approves its use. It is no reason to hand
+			// this device the provider's long-lived token.
+			return user, nil, nil
 		}
 	}
 	keep, err := p.connect(r, sub, answers)

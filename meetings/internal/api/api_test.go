@@ -523,15 +523,55 @@ func TestSetupAsksTheAddressThenBranchesOnWhoHostsIt(t *testing.T) {
 	}
 }
 
-// A mint for an account already in memory, for the same address, does not
-// touch the provider and hands the wallet the current refresh token.
-func TestMintForAConnectedAccountKeepsTheCurrentToken(t *testing.T) {
-	r := newRig(t)
-	r.s.flows.Flow(meet.ProviderTeams).SetClient("cid", "csecret")
-	_ = r.s.credStore().Put(context.Background(), "u1", "me@tenant.example", store.Account{Provider: meet.ProviderTeams, User: "me@tenant.example", RefreshToken: "rt-current", AccessToken: "at", Expiry: time.Now().Add(time.Hour)})
-	w := r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(map[string]any{"user": "me@tenant.example", "provider": "Microsoft Teams", "kept": map[string]any{"refresh_token": "rt-stale", "provider": "teams"}}))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-current"`) {
-		t.Errorf("mint: %d %s", w.Code, w.Body)
+// Which device is handed the account's current token: one that shows it had it
+// before. Naming the account is enough to approve it, never to receive one.
+func TestOnlyADeviceThatHadTheTokenGetsTheCurrentOne(t *testing.T) {
+	zoom, ms := newFakeAuth(t, true, true), newFakeAuth(t, false, false)
+	r := oauthRig(t, zoom, ms)
+	acct := store.Account{Provider: meet.ProviderZoom, User: "me@example.org", RefreshToken: "rt-0"}
+	acct.Renew("rt-1", "at-old", time.Time{}) // renewed here once, and expired
+	_ = r.s.credStore().Put(t.Context(), "u1", "me@example.org", acct)
+	mint := func(setup map[string]any) *httptest.ResponseRecorder {
+		setup["user"] = "me@example.org"
+		return r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(setup))
+	}
+	kept := func(token string) map[string]any {
+		return map[string]any{"kept": map[string]any{"refresh_token": token, "provider": "zoom"}}
+	}
+
+	for name, setup := range map[string]map[string]any{"address alone": {}, "address and provider": {"provider": "Zoom"}} {
+		if w := mint(setup); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "keep") || strings.Contains(w.Body.String(), "rt-") {
+			t.Errorf("%s: want the approval and no token, got %d %s", name, w.Code, w.Body)
+		}
+	}
+	// A tool call renews it: rt-1 becomes rt-2.
+	if w := r.call(t, "u1", "list_meetings", `{}`); w.Code != http.StatusOK || zoom.refresh != 1 {
+		t.Fatalf("list: %d %s (refreshes %d)", w.Code, w.Body, zoom.refresh)
+	}
+	for _, token := range []string{"rt-0", "rt-1", "rt-2"} {
+		if w := mint(kept(token)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-2"`) {
+			t.Errorf("%s was this account's: want the current one, got %d %s", token, w.Code, w.Body)
+		}
+	}
+	if zoom.refresh != 1 {
+		t.Errorf("a known token does not touch the provider: %d refreshes", zoom.refresh)
+	}
+	// An invented one is the provider's to refuse.
+	if w := mint(kept("invented")); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "rt-2") || zoom.refresh != 2 {
+		t.Errorf("invented: %d %s (refreshes %d)", w.Code, w.Body, zoom.refresh)
+	}
+	// After a restart nothing is known here, and the provider decides.
+	r.s.svc.ForgetEveryone()
+	if w := mint(kept("rt-1")); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refresh_token":"rt-2"`) || zoom.refresh != 3 {
+		t.Errorf("a token the provider accepts: %d %s (refreshes %d)", w.Code, w.Body, zoom.refresh)
+	}
+	// The renewal just made is remembered: a device whose answer was lost.
+	if w := mint(kept("rt-1")); w.Code != http.StatusOK || zoom.refresh != 3 {
+		t.Errorf("the token just replaced: %d %s (refreshes %d)", w.Code, w.Body, zoom.refresh)
+	}
+	r.s.svc.ForgetEveryone()
+	if w := mint(kept("revoked")); w.Code != http.StatusBadGateway {
+		t.Errorf("a token the provider refuses: %d %s", w.Code, w.Body)
 	}
 }
 

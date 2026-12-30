@@ -316,7 +316,7 @@ var errTokenRefused = errors.New("the provider no longer accepts the saved sign-
 // from the kept refresh token when it is about to expire. The refreshed
 // tokens go back into memory. A provider that rotates the refresh token
 // (Zoom does) leaves the wallet holding the previous one; the next mint
-// hands the wallet the current one to keep (setup.go).
+// that sends it gets the current one to keep (setup.go).
 func (s *Server) tokenSource(sub, account string) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		acct, err := s.credStore().Get(ctx, sub, account)
@@ -337,10 +337,7 @@ func (s *Server) tokenSource(sub, account string) func(ctx context.Context) (str
 			}
 			return "", err
 		}
-		acct.AccessToken, acct.Expiry = t.AccessToken, t.Expiry
-		if t.RefreshToken != "" {
-			acct.RefreshToken = t.RefreshToken
-		}
+		acct.Renew(t.RefreshToken, t.AccessToken, t.Expiry)
 		_ = s.credStore().Put(ctx, sub, account, acct)
 		return t.AccessToken, nil
 	}

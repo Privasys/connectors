@@ -483,3 +483,13 @@ func TestRevokeDropsTheDriver(t *testing.T) {
 		t.Fatal("the driver should have been closed")
 	}
 }
+
+// Naming a connected account approves its use and hands this device no token.
+func TestAnAddressAloneReturnsNoToken(t *testing.T) {
+	r := newRig(t, true)
+	_ = r.s.credStore().Put(t.Context(), "u1", "me@example.org", store.Account{Provider: cloud.ProviderMicrosoft, User: "me@example.org", RefreshToken: "rt-secret", AccessToken: "at-secret", Expiry: time.Now().Add(time.Hour)})
+	w := r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(map[string]any{"user": "me@example.org"}))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "keep") || strings.Contains(w.Body.String(), "secret") {
+		t.Fatalf("want the approval and no token, got %d %s", w.Code, w.Body)
+	}
+}

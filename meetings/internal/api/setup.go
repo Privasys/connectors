@@ -27,9 +27,10 @@ package api
 // (`keep`), with the provider it is for: the holder never typed it. A
 // later mint carries both back as `setup.kept`, so nobody has to sign in
 // again after a restart. Zoom rotates the refresh token at every renewal,
-// so what the wallet keeps is the token from the last mint; every mint
-// therefore answers with the CURRENT one, and a mint for an account already
-// in memory does not touch the provider at all.
+// so what the wallet keeps is the token from the last mint; a mint that
+// sends it therefore gets the CURRENT one, and a mint for an account already
+// in memory does not touch the provider at all. A mint without a token this
+// service knows never receives one.
 
 import (
 	"context"
@@ -225,12 +226,10 @@ func (p *setup) Question(r *http.Request, answers map[string]any) map[string]any
 func (p *setup) Connect(r *http.Request, sub string, answers map[string]any) (string, map[string]any, error) {
 	user := credential.Account(str(answers, "user"))
 	if user != "" && onlyAddress(answers) {
-		if acct, err := p.s.credStore().Get(r.Context(), sub, user); err == nil {
-			var keep map[string]any
-			if acct.RefreshToken != "" {
-				keep = map[string]any{"refresh_token": acct.RefreshToken, "provider": acct.Provider}
-			}
-			return user, keep, nil
+		if _, err := p.s.credStore().Get(r.Context(), sub, user); err == nil {
+			// Naming an account approves its use. It is no reason to hand
+			// this device the provider's long-lived token.
+			return user, nil, nil
 		}
 	}
 	keep, err := p.connect(r, sub, answers)
@@ -260,20 +259,26 @@ func (p *setup) connect(r *http.Request, sub string, answers map[string]any) (ma
 	}
 	flow := p.s.flows.Flow(slug)
 
-	// An account already in memory for this provider and this address is
-	// proven and current: a mint for a second app, or a wallet re-sending
-	// what it kept, must not spend a refresh at the provider, and the
-	// wallet gets the token that is current now.
-	if acct, err := p.s.credStore().Get(ctx, sub, user); err == nil && acct.Provider == slug && acct.RefreshToken != "" && strings.EqualFold(acct.User, user) {
-		return map[string]any{"refresh_token": acct.RefreshToken, "provider": slug}, nil
-	}
+	acct, err := p.s.credStore().Get(ctx, sub, user)
+	held := err == nil && acct.Provider == slug && strings.EqualFold(acct.User, user)
 
 	if kept, ok := answers["kept"].(map[string]any); ok {
 		if rt := str(kept, "refresh_token"); rt != "" {
+			// A wallet re-sending the token of an account in memory, or one
+			// this process has renewed since, has had this account's token
+			// before: it gets the current one, and the provider is not
+			// asked. Any other token is the provider's to judge.
+			if held && acct.Issued(rt) {
+				return map[string]any{"refresh_token": acct.RefreshToken, "provider": slug}, nil
+			}
 			return p.connectKept(ctx, sub, slug, user, flow, rt)
 		}
 	}
-	return p.connectGrant(r, sub, slug, user, flow, str(answers, "grant"))
+	grant := str(answers, "grant")
+	if held && grant == "" {
+		return nil, nil // named, with nothing to prove again and nothing to keep
+	}
+	return p.connectGrant(r, sub, slug, user, flow, grant)
 }
 
 // connectGrant redeems the grant code the wallet was sent back with, checks
@@ -298,7 +303,7 @@ func (p *setup) connectGrant(r *http.Request, sub, slug, user string, flow *oaut
 		return nil, connector.Errorf(http.StatusBadGateway,
 			"%s issued no refresh token for this sign-in, so the connection would not outlive an hour; remove this app from the account's connected apps and sign in again", choiceOf(slug))
 	}
-	return p.keep(r.Context(), sub, slug, user, issued.Tokens)
+	return p.keep(r.Context(), sub, slug, user, issued.Tokens, "")
 }
 
 // connectKept uses the refresh token the wallet kept instead of a browser:
@@ -311,15 +316,15 @@ func (p *setup) connectKept(ctx context.Context, sub, slug, user string, flow *o
 		}
 		return nil, connector.Errorf(http.StatusBadGateway, "%s could not be reached to renew the sign-in: %v", choiceOf(slug), err)
 	}
-	return p.keep(ctx, sub, slug, user, t)
+	return p.keep(ctx, sub, slug, user, t, refreshToken)
 }
 
 // keep proves the tokens with one call to the provider, checks the account
 // is the address typed, and keeps the credential. What goes back to the
 // wallet is the refresh token and the provider, and only that: the access
 // token is minutes from expiring and this service mints the next one
-// itself.
-func (p *setup) keep(ctx context.Context, sub, slug, user string, t oauth.Tokens) (map[string]any, error) {
+// itself. renewed is the refresh token these came from, "" for a sign-in.
+func (p *setup) keep(ctx context.Context, sub, slug, user string, t oauth.Tokens, renewed string) (map[string]any, error) {
 	drv, profile, err := p.s.open(ctx, slug, func(context.Context) (string, error) { return t.AccessToken, nil })
 	if err != nil {
 		if errors.Is(err, meet.ErrLogin) {
@@ -336,8 +341,9 @@ func (p *setup) keep(ctx context.Context, sub, slug, user string, t oauth.Tokens
 	}
 	acct := store.Account{
 		Provider: slug, User: profile.Address, Name: profile.Name, LinkedAt: time.Now(),
-		RefreshToken: t.RefreshToken, AccessToken: t.AccessToken, Expiry: t.Expiry,
+		RefreshToken: renewed,
 	}
+	acct.Renew(t.RefreshToken, t.AccessToken, t.Expiry)
 	if acct.User == "" {
 		acct.User = user
 	}

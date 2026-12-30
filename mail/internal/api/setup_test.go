@@ -318,3 +318,16 @@ func TestDomainsAreNormalised(t *testing.T) {
 		t.Fatalf("domains not normalised: %#v", got)
 	}
 }
+
+// Naming a connected mailbox approves its use and hands this device no token.
+func TestAnAddressAloneReturnsNoToken(t *testing.T) {
+	s := New(fakeStore{subs: map[string]store.Account{"u1": {Provider: "google", User: "me@example.org", RefreshToken: "rt-secret"}}}, grant.NewMemory(), true)
+	offlineProvider(s)
+	r := httptest.NewRequest(http.MethodPost, "/v1/capabilities", strings.NewReader(mintBody(map[string]any{"user": "me@example.org"})))
+	r.Header.Set(RelaySubjectHeader, "u1")
+	w := httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "keep") || strings.Contains(w.Body.String(), "secret") {
+		t.Fatalf("want the approval and no token, got %d %s", w.Code, w.Body)
+	}
+}
