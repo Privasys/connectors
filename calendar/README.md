@@ -177,8 +177,9 @@ screen. No retry loop, no page to visit.
 ## Authorisation
 
 The same two facts as the Mail Connector, checked by the same code (the sdk's
-package `connector`): the **acting user** the platform asserts in
-`X-Privasys-On-Behalf-Of`, and a live capability for the **calling app** the
+package `connector`): the **acting user**, taken from the
+capability the app names in `X-Privasys-Grant` (older callers name the user in
+`X-Privasys-On-Behalf-Of`), and a live capability for the **calling app** the
 runtime verified from the mutual RA-TLS client certificate, carrying the
 permission the call needs. Read and write are separate checks, because they
 are separate sentences on the approval screen: a holder who approved
@@ -304,12 +305,9 @@ another address. The branching by address is tested on the providers' own
 domains, on custom domains through a fake MX, with no client configured,
 and with an address the sign-in did not match.
 
-**It has not been run against a real provider.** No iCloud, Fastmail,
-Nextcloud, Google or Microsoft account was available when it was written.
-The first real run will be the first time the discovery table, the
-providers' answers to the time-range query, Google's CalDAV endpoint, and
-Graph's calendar view, extended properties and delta query are seen by this
-code.
+**The Microsoft sign-in, the list of calendars and the calendar view have been
+run against a real Microsoft 365 account.** Proposals and the change feed have
+not, and no iCloud, Fastmail, Nextcloud or Google account has been tried.
 
 Three things `go-webdav` does not do are composed by hand, and only those:
 the two PROPFINDs that find the principal and the calendar home (a provider

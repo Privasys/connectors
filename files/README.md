@@ -144,8 +144,9 @@ approval screen. No retry loop, no page to visit.
 ## Authorisation
 
 The same two facts as the Mail Connector, checked by the same code (the sdk's
-package `connector`): the **acting user** the platform asserts in
-`X-Privasys-On-Behalf-Of`, and a live capability for the **calling app** the
+package `connector`): the **acting user**, taken from the
+capability the app names in `X-Privasys-Grant` (older callers name the user in
+`X-Privasys-On-Behalf-Of`), and a live capability for the **calling app** the
 runtime verified from the mutual RA-TLS client certificate, carrying the
 permission the call needs. Read and write are separate checks, because they
 are separate sentences on the approval screen: a holder who approved read-only
@@ -274,12 +275,9 @@ is tested on the providers' own domains, on custom domains through a fake
 MX, on an address at neither, and with no client configured.
 The extractors are tested on fixtures built in the tests and fuzzed.
 
-**It has not been run against a real tenant or a real Google account.** No
-Microsoft 365 tenant, personal Microsoft account or Google account was
-available when it was written. The first real run will be the first time
-Graph's answers to the site and insights queries, its `$orderby` support per
-library, Drive's `corpora` behaviour on search, and both providers' token
-endpoints are seen by this code.
+**The Microsoft sign-in, the list of drives, a folder and reading a PDF have
+been run against a real Microsoft 365 account.** Search, saving a file and the
+change feed have not, and no Google account has been tried.
 
 ## Where the code lives
 
@@ -288,7 +286,7 @@ probes, the text a file becomes and the tool list. Who the holder is, who a
 call acts for, the capability check, the credential in memory and its refusal,
 the wallet-facing routes, the catalogue, the configure gate, the OAuth dance
 and the redaction are the sdk's (`../sdk`), the same code in every connector
-rather than equivalent code, and the root README says why that split is a rule
+rather than equivalent code, and `docs/design.md` says why that split is a rule
 rather than a tidiness. The extractors are in the sdk too (`sdk/extract`),
 Apache-2.0, because the next connector that hands an agent a document will
 need them unchanged.

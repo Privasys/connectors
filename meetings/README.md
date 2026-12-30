@@ -75,7 +75,7 @@ wait until it has.
 
 **Saved transcripts live in the holder's Drive**, and this is the one thing
 that makes this connector unlike mail and calendar, which store nothing at
-all. The reason is the question the connectors README asks of every
+all. The reason is the question `docs/design.md` asks of every
 connector: is the provider a durable system of record for this content? For
 a transcript it is not. Zoom's retention ages recordings out, Teams' too,
 and a transcript is a document, the highest-value knowledge the holder's
@@ -181,8 +181,9 @@ ask afresh. No retry loop, no page to visit.
 ## Authorisation
 
 The same two facts as the Mail Connector, checked by the same code (the
-sdk's package `connector`): the **acting user** the platform asserts in
-`X-Privasys-On-Behalf-Of`, and a live capability for the **calling app** the
+sdk's package `connector`): the **acting user**, taken from the
+capability the app names in `X-Privasys-Grant` (older callers name the user in
+`X-Privasys-On-Behalf-Of`), and a live capability for the **calling app** the
 runtime verified from the mutual RA-TLS client certificate. Holder-facing
 endpoints never read the acting-user header: a holder is the relay-asserted
 `X-Privasys-Sub`, or a bearer from the configured identity provider verified

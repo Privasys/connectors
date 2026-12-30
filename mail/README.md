@@ -10,8 +10,8 @@ years of mail through the provider's own index, read the holder's own sent
 text to learn how they write, label what it triaged, and leave a reply in the
 Drafts folder for the holder to read and send themselves.
 
-This release cannot send a message, delete mail, move anything between
-folders, or write a label outside the `Privasys/` namespace. Those are not
+This release cannot send a message, delete mail other than a draft, move
+anything between folders, or write a label outside the `Privasys/` namespace. Those are not
 settings. There is no send method on the driver interface, so "it does not
 send" is a property of the shape of the code rather than a promise about its
 behaviour.
@@ -75,9 +75,11 @@ mail still reads as a login mail.
 
 Two independent facts must both hold before any tool call touches a mailbox.
 
-The **acting user** is named by the calling app in `X-Privasys-On-Behalf-Of`,
-on a leg the runtime has already authenticated. A call without one is refused,
-not defaulted.
+The **acting user** comes from the capability the calling app names in
+`X-Privasys-Grant`: the connector looks it up, checks that it was given to
+that app, and takes the user from it. Older callers name the user in
+`X-Privasys-On-Behalf-Of` instead, on a leg the runtime has already
+authenticated. A call with neither is refused, not defaulted.
 
 The **calling app** is the identity the runtime verified from the mutual
 RA-TLS client certificate, and there must be a live capability for that app
@@ -427,10 +429,9 @@ token the provider refuses, Microsoft's refresh with the scope named and its
 rotated refresh token. XOAUTH2 is pinned to Google's documented byte string
 in a unit test.
 
-**It has not been run against a real Google or Microsoft account with a
-sign-in.** The first real run will be the first time Gmail's and Exchange
-Online's XOAUTH2 answers, the shape of their ID tokens, and their token
-endpoints are seen by this code.
+**The Microsoft sign-in has been run against a real Microsoft 365 account**:
+listing, reading, sent mail, attachments, and storing and removing a draft.
+**The Google sign-in has not been run against a real account.**
 
 **The Exchange driver has not been run against a real Exchange server.** Its
 NTLM matches the values Microsoft publishes with the protocol, and the rest is
@@ -450,5 +451,5 @@ for, the capability check, the credential in memory and its refusal, the
 wallet-facing routes, the catalogue, the configure gate, the OAuth exchange
 with the wallet holding the browser, and who hosts an address (`provider`)
 are the sdk's (`../sdk`), the same code in every connector rather than
-equivalent code, and the root README says why that split is a rule rather
+equivalent code, and `docs/design.md` says why that split is a rule rather
 than a tidiness.
