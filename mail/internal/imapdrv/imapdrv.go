@@ -130,7 +130,7 @@ type Driver struct {
 	closed bool
 
 	folders struct {
-		once   sync.Once
+		known  bool // sent and drafts were looked for; "" is "there is none"
 		inbox  string
 		sent   string
 		drafts string
@@ -262,47 +262,6 @@ func (d *Driver) idleDone() {
 	d.stopMu.Lock()
 	defer d.stopMu.Unlock()
 	d.stop = nil
-}
-
-// ---------------------------------------------------------------- folders
-
-// resolveFolders finds the special-use mailboxes once.
-//
-// Never hard-code "[Gmail]/Sent Mail": SPECIAL-USE is what tells you, and the
-// answer differs per provider and per account. An account may also publish
-// only some of its folders over IMAP, so absence is normal and gets a
-// fallback rather than an error.
-//
-// It fails only when there is no connection and none can be made: selectBox
-// dials again by itself, any other use of the connection must stop there.
-func (d *Driver) resolveFolders() error {
-	if d.cl == nil {
-		if err := d.reconnect(context.Background()); err != nil {
-			return err
-		}
-	}
-	d.folders.once.Do(func() {
-		d.folders.inbox = "INBOX"
-		d.folders.sent = "[Gmail]/Sent Mail"
-		d.folders.drafts = "[Gmail]/Drafts"
-		boxes, err := d.cl.List("", "*", &imap.ListOptions{
-			SelectSpecialUse: true, ReturnSpecialUse: true,
-		}).Collect()
-		if err != nil {
-			return
-		}
-		for _, b := range boxes {
-			for _, a := range b.Attrs {
-				switch a {
-				case imap.MailboxAttrSent:
-					d.folders.sent = b.Mailbox
-				case imap.MailboxAttrDrafts:
-					d.folders.drafts = b.Mailbox
-				}
-			}
-		}
-	})
-	return nil
 }
 
 // lock takes the mailbox for one call, or gives up when ctx ends: whoever
@@ -910,8 +869,12 @@ func (d *Driver) Search(ctx context.Context, query string, o mail.ListOptions) (
 func (d *Driver) Sent(ctx context.Context, limit int, since time.Time) ([]mail.Message, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_ = d.resolveFolders()
-
+	if err := d.resolveFolders(); err != nil {
+		return nil, err
+	}
+	if d.folders.sent == "" {
+		return nil, errNoSent
+	}
 	sd, err := d.selectBox(context.Background(), d.folders.sent, true)
 	if err != nil {
 		return nil, err
@@ -1033,6 +996,9 @@ func (d *Driver) CreateDraft(ctx context.Context, dr mail.Draft) (mail.DraftRef,
 	if err := d.resolveFolders(); err != nil {
 		return mail.DraftRef{}, fmt.Errorf("store draft: %w", err)
 	}
+	if d.folders.drafts == "" {
+		return mail.DraftRef{}, errNoDrafts
+	}
 
 	raw := buildReply(d.cfg.User, parent, dr)
 	app := d.cl.Append(d.folders.drafts, int64(len(raw)), &imap.AppendOptions{
@@ -1064,7 +1030,10 @@ func (d *Driver) DeleteDraft(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(mid.Folder, d.folders.drafts) {
+	if err := d.resolveFolders(); err != nil {
+		return err
+	}
+	if d.folders.drafts == "" || mid.Folder != d.folders.drafts {
 		// Only ever a draft. This method must not become a way to delete mail.
 		return fmt.Errorf("refusing to delete a message outside the Drafts folder")
 	}
