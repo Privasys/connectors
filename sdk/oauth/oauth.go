@@ -30,6 +30,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -272,6 +273,7 @@ func (f *Flow) callback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, p.redirect+"?"+params.Encode(), http.StatusFound)
 	}
 	if e := q.Get("error"); e != "" {
+		log.Printf("sign-in with %s: the provider sent the holder back: %s", f.provider.Name, providerCodes(e, q.Get("error_description")))
 		back(url.Values{"error": {shortReason(e)}})
 		return
 	}
@@ -287,6 +289,7 @@ func (f *Flow) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, err := cfg.Exchange(f.ctx(r.Context()), code, oauth2.VerifierOption(p.verifier))
 	if err != nil {
+		log.Printf("sign-in with %s: the code was not exchanged: %s", f.provider.Name, exchangeReason(err))
 		back(url.Values{"error": {"exchange_failed"}})
 		return
 	}
@@ -296,6 +299,7 @@ func (f *Flow) callback(w http.ResponseWriter, r *http.Request) {
 	if f.Identify != nil {
 		identity, err = f.Identify(r.Context(), t)
 		if err != nil {
+			log.Printf("sign-in with %s: exchanged, but the account could not be identified", f.provider.Name)
 			back(url.Values{"error": {"probe_failed"}})
 			return
 		}
@@ -404,6 +408,36 @@ func shortReason(e string) string {
 		return "denied"
 	}
 	return e
+}
+
+var (
+	errorCode = regexp.MustCompile(`^[a-z_]{1,32}$`)
+	// Microsoft's own number for a refusal, at the head of its description.
+	// "invalid_client" alone does not tell a wrong secret from an expired one.
+	aadsts = regexp.MustCompile(`^AADSTS[0-9]{4,8}\b`)
+)
+
+// exchangeReason says why a code was not exchanged, for the log. The error
+// itself is never logged: it can hold the provider's whole answer.
+func exchangeReason(err error) string {
+	var refused *oauth2.RetrieveError
+	if !errors.As(err, &refused) {
+		return "no usable answer from the provider"
+	}
+	return providerCodes(refused.ErrorCode, refused.ErrorDescription)
+}
+
+// providerCodes is what the log may repeat of a provider's refusal: its error
+// code, and Microsoft's number when there is one. Each must match a strict
+// pattern, so no text a provider or a browser chose is written.
+func providerCodes(code, description string) string {
+	if !errorCode.MatchString(code) {
+		code = "an unrecognised error"
+	}
+	if n := aadsts.FindString(description); n != "" {
+		return code + " " + n
+	}
+	return code
 }
 
 func random(n int) string {
