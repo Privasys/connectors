@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -250,13 +251,15 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 	// What this service needs from the holder before a capability can exist:
 	// read by the holder's wallet, mid-approval of another app, so the
 	// credential is connected on the approval screen itself and makes one
-	// attested hop, phone to this enclave. Also open to a verified peer app
-	// (the runtime relaying it). Nothing here is secret: a schema, and what
-	// to approve first, which is nothing unless the connector declares a
-	// folder of its own (Options.Prerequisites).
+	// attested hop, phone to this enclave: the question, what to approve
+	// first (Options.Prerequisites), and the accounts already connected here,
+	// so the wallet can show which one the holder is giving. Also open to a
+	// verified peer app relaying it, which is told the same thing whatever
+	// the holder has connected: an app must not learn it from here.
 	m.HandleFunc("GET /v1/capabilities/setup", func(w http.ResponseWriter, r *http.Request) {
 		sub := s.Holder(r)
-		if sub == "" {
+		isHolder := sub != ""
+		if !isHolder {
 			sub = strings.TrimSpace(r.URL.Query().Get("subject"))
 			if sub == "" || caller.App(r) == "" {
 				web.WriteErr(w, http.StatusUnauthorized, "this call is not authenticated as a holder or a verified app")
@@ -271,23 +274,18 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 			web.WriteErr(w, http.StatusServiceUnavailable, configure.ErrNotConfigured.Error())
 			return
 		}
-		// Nothing is needed when the account asked about (or, with none
-		// named, any account) is already in memory: the mint then covers it
-		// without a question.
-		held := s.Credentials().Accounts(r.Context(), sub)
-		if want := credential.Account(r.URL.Query().Get("account")); want != "" {
-			for _, a := range held {
-				if a == want {
-					web.WriteJSON(w, http.StatusOK, map[string]any{"needed": false})
-					return
-				}
-			}
-		} else if len(held) > 0 {
-			web.WriteJSON(w, http.StatusOK, map[string]any{"needed": false})
-			return
-		}
 		out := s.question(r, nil)
 		out["needed"] = true
+		if isHolder {
+			held := s.Credentials().Accounts(r.Context(), sub)
+			// Nothing is needed when the holder's wallet names an account
+			// that is already in memory: its address is the whole answer.
+			if want := credential.Account(r.URL.Query().Get("account")); want != "" && slices.Contains(held, want) {
+				web.WriteJSON(w, http.StatusOK, map[string]any{"needed": false})
+				return
+			}
+			out["accounts"] = s.heldAccounts(r.Context(), sub, held)
+		}
 		prerequisites := []map[string]string{}
 		if s.o.Prerequisites != nil {
 			if listed := s.o.Prerequisites(r, sub); len(listed) > 0 {
@@ -390,6 +388,27 @@ func (s *Service[T]) capabilityRoutes(m *http.ServeMux) {
 	})
 }
 
+// HeldAccount is one account the holder has connected here, as their wallet
+// shows it on the approval screen.
+type HeldAccount struct {
+	Account  string `json:"account"`
+	Provider string `json:"provider"`
+	Product  string `json:"product"`
+	// Setup is what the wallet sends as the mint's setup to approve this
+	// account: the address alone, which every Setup.Connect accepts for an
+	// account it holds. The wallet need not know the field's name.
+	Setup map[string]string `json:"setup"`
+}
+
+func (s *Service[T]) heldAccounts(ctx context.Context, sub string, held []string) []HeldAccount {
+	out := make([]HeldAccount, 0, len(held))
+	for _, a := range held {
+		_, d := s.describe(ctx, sub, a)
+		out = append(out, HeldAccount{Account: a, Provider: d.ProviderName, Product: d.Product, Setup: map[string]string{"user": a}})
+	}
+	return out
+}
+
 // question asks the connector what the wallet must draw. A connector without
 // a Setup has nothing to ask, which is only right in a test.
 func (s *Service[T]) question(r *http.Request, answers map[string]any) map[string]any {
@@ -434,10 +453,11 @@ func (s *Service[T]) mint(w http.ResponseWriter, r *http.Request) {
 	// after a restart here, so this branch is also how a credential comes
 	// back into memory.
 	//
-	// Which account the capability covers comes from the holder's side only:
-	// the account their answers connected, or the one account they have here.
-	// Never from the requesting app's request: an app naming the mailbox it
-	// gets is the thing grant.Request.Validate exists to refuse.
+	// Which account the capability covers comes from the holder's answers and
+	// nothing else. Not from the requesting app's request: an app naming the
+	// mailbox it gets is the thing grant.Request.Validate exists to refuse.
+	// And not from there being only one account here: a phone that kept no
+	// details would approve it without its holder seeing which it is.
 	var keep map[string]any
 	account := ""
 	if len(req.Setup) > 0 && s.o.Setup != nil {
@@ -457,27 +477,22 @@ func (s *Service[T]) mint(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	_, err = s.Credentials().Get(r.Context(), sub, account)
+	if account != "" {
+		_, err = s.Credentials().Get(r.Context(), sub, account)
+	}
+	// Approving access to a credential that is not in memory would mint a
+	// capability over nothing and read, on the holder's screen, as though it
+	// had worked. The answer is the question instead, so the holder connects
+	// on this same screen, or says which account: its first step is the
+	// address.
+	if account == "" || errors.Is(err, credential.ErrNone) {
+		web.WriteJSON(w, http.StatusPreconditionRequired, map[string]any{"elicit": s.question(r, req.Setup)})
+		return
+	}
 	if err != nil {
-		// Approving access to a credential that is not in memory would mint
-		// a capability over nothing and read, on the holder's screen, as
-		// though it had worked. The answer is the question instead, so the
-		// holder connects on this same screen. With several accounts here
-		// and none answered, the same question is how they say which: its
-		// first step is the address.
-		if errors.Is(err, credential.ErrNone) || errors.Is(err, credential.ErrAmbiguous) {
-			web.WriteJSON(w, http.StatusPreconditionRequired, map[string]any{"elicit": s.question(r, req.Setup)})
-			return
-		}
 		log.Printf("[capabilities] mint for holder %.8s… by %s: no usable credential: %v", sub, subject, err)
 		web.WriteErr(w, http.StatusInternalServerError, s.recordError(err))
 		return
-	}
-	if account == "" {
-		// The one account the holder has here.
-		if held := s.Credentials().Accounts(r.Context(), sub); len(held) == 1 {
-			account = held[0]
-		}
 	}
 	g, err := s.Grants().Mint(r.Context(), sub, grant.Grant{
 		Subject:     subject,

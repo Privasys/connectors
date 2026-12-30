@@ -363,6 +363,7 @@ func TestReadOnlyCapabilityCannotPropose(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{
 		"nonce": "n-2", "subject_app_id": testApp, "kind": cal.Kind,
 		"permissions": []string{"read"}, "expires_unix": time.Now().Add(24 * time.Hour).Unix(),
+		"setup": map[string]any{"user": r.s.credStore().Accounts(t.Context(), "u1")[0]},
 	})
 	if w := r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), string(body)); w.Code != http.StatusOK {
 		t.Fatalf("re-mint read-only: %d %s", w.Code, w.Body)

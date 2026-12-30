@@ -192,7 +192,7 @@ func (r *rig) connect(t *testing.T, sub, provider string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	w := r.do(http.MethodPost, "/v1/capabilities", asHolder(sub), mintBody(nil))
+	w := r.do(http.MethodPost, "/v1/capabilities", asHolder(sub), mintBody(map[string]any{"user": "me@example.org"}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("mint: %d %s", w.Code, w.Body)
 	}
@@ -399,7 +399,7 @@ func TestAccountAndNoCredential(t *testing.T) {
 func TestTokenRefusedIsSaidPlainly(t *testing.T) {
 	r := newRig(t)
 	_ = r.s.credStore().Put(context.Background(), "u1", "me@example.org", store.Account{Provider: meet.ProviderZoom, User: "me@example.org", RefreshToken: "rt", AccessToken: "bad", Expiry: time.Now().Add(time.Hour)})
-	r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(nil))
+	r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(map[string]any{"user": "me@example.org"}))
 	w := r.call(t, "u1", "list_meetings", `{}`)
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "ask_again") {
 		t.Errorf("refused sign-in: %d %s", w.Code, w.Body)

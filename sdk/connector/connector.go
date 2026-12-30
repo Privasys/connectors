@@ -98,9 +98,10 @@ type Setup interface {
 	// account (credential.Account of its address) with what the wallet
 	// should keep for this service and send back with the next mint (nil
 	// when there is nothing: the holder's own answers are already on their
-	// device). An address already connected here, answered alone, is that
-	// account, with nothing to prove again: it is how a holder with several
-	// accounts says which one another app may use. An *ElicitError asks one
+	// device). An address already connected here, answered alone ({"user":
+	// address}), is that account, with nothing to prove again: it is how a
+	// holder says which account another app may use, and a mint without
+	// answers never picks one. An *ElicitError asks one
 	// more question; an *Error carries its status (a 502 for a provider that
 	// refused the details); anything else is a 502.
 	Connect(r *http.Request, sub string, answers map[string]any) (account string, keep map[string]any, err error)

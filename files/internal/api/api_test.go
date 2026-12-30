@@ -228,7 +228,7 @@ func (r *rig) connect(t *testing.T, sub string, perms ...string) {
 		Provider: cloud.ProviderMicrosoft, User: sub + "@example.org", DriveID: "d1", LinkedAt: time.Now(),
 		RefreshToken: "rt-1", AccessToken: "at-1", Expiry: time.Now().Add(time.Hour),
 	})
-	w := r.do(http.MethodPost, "/v1/capabilities", asHolder(sub), mintBody(nil, perms...))
+	w := r.do(http.MethodPost, "/v1/capabilities", asHolder(sub), mintBody(map[string]any{"user": sub + "@example.org"}, perms...))
 	if w.Code != http.StatusOK {
 		t.Fatalf("mint: %d %s", w.Code, w.Body)
 	}

@@ -87,7 +87,7 @@ func freshServer(t *testing.T) *Server {
 }
 
 // The wallet reads what this service needs before it draws the approval:
-// nothing for a connected holder, the address alone for one who is not
+// the mailboxes held for a connected holder, the address alone for one who is not
 // (the password or the sign-in button come at the second step, once the
 // address says which), and never anything for an unauthenticated caller.
 // There is nothing to approve first: this service asks for no folder.
@@ -107,8 +107,8 @@ func TestSetupSaysWhatTheHolderMustAnswer(t *testing.T) {
 		t.Fatalf("unauthenticated: %d %s", w.Code, w.Body)
 	}
 	w := get("linked")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"needed":false`) {
-		t.Fatalf("a connected holder needs nothing: %d %s", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"accounts":[{"account":"u@example.com"`) {
+		t.Fatalf("a connected holder is shown the mailbox held: %d %s", w.Code, w.Body)
 	}
 	w = get("new")
 	out := w.Body.String()

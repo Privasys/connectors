@@ -242,7 +242,7 @@ func TestExpiredAccessTokenIsRefreshed(t *testing.T) {
 	zoom, ms := newFakeAuth(t, true, true), newFakeAuth(t, false, false)
 	r := oauthRig(t, zoom, ms)
 	_ = r.s.credStore().Put(t.Context(), "u1", "me@example.org", store.Account{Provider: meet.ProviderZoom, User: "me@example.org", RefreshToken: "rt-1", AccessToken: "at-old"})
-	r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(nil))
+	r.do(http.MethodPost, "/v1/capabilities", asHolder("u1"), mintBody(map[string]any{"user": "me@example.org"}))
 	if w := r.call(t, "u1", "list_meetings", `{}`); w.Code != http.StatusOK {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
 	}

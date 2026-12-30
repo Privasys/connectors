@@ -37,7 +37,12 @@ func callAs(t *testing.T, s *Server, path, sub, app, body string) *httptest.Resp
 
 func mint(t *testing.T, s *Server, sub string, perms []string) string {
 	t.Helper()
+	held := s.credStore().Accounts(t.Context(), sub)
+	if len(held) != 1 {
+		t.Fatalf("connect one mailbox for %s first: %v", sub, held)
+	}
 	body, _ := json.Marshal(map[string]any{
+		"setup":          map[string]any{"user": held[0]},
 		"nonce":          "n-1",
 		"subject_app_id": testApp,
 		"kind":           "mail.mailbox",

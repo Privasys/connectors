@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Privasys/connectors/sdk/caller"
 	"github.com/Privasys/connectors/sdk/grant"
 	"github.com/Privasys/connectors/sdk/mcp"
 )
@@ -218,5 +219,82 @@ func TestToolOverAccountsSeesEveryApprovedAccount(t *testing.T) {
 	body := decode(t, w.Body.Bytes())
 	if w.Code != http.StatusOK || !reflect.DeepEqual(body["accounts"], []any{"me@home.example", "work@corp.example"}) || body["one"] != "" {
 		t.Fatalf("over accounts: %d %s", w.Code, w.Body)
+	}
+}
+
+// One account held here and a mint that names none: the holder is asked, and
+// nothing is granted. Their phone may have kept no details, so its screen
+// would not have shown which account this is.
+func TestAMintNamingNoAccountNeverGrantsTheOneHeld(t *testing.T) {
+	r := newRig(t, true)
+	r.connect(t, "user-1", "me@home.example")
+	for _, setup := range []map[string]any{nil, {}} {
+		w := r.do(http.MethodPost, "/v1/capabilities", asHolder("user-1"), mintBody([]string{"read"}, setup))
+		if w.Code != http.StatusPreconditionRequired || decode(t, w.Body.Bytes())["elicit"] == nil {
+			t.Fatalf("setup %v: want the question (428), got %d %s", setup, w.Code, w.Body)
+		}
+		if strings.Contains(w.Body.String(), "me@home.example") {
+			t.Fatalf("the question names the account: %s", w.Body)
+		}
+	}
+	if got, _ := r.svc.Grants().List(context.Background(), "user-1"); len(got) != 0 {
+		t.Fatalf("granted without a word from the holder: %+v", got)
+	}
+}
+
+// The holder's wallet is told which accounts are here and what to send back
+// for each. What it is given is accepted as it stands.
+func TestTheHoldersWalletSeesTheAccountsHeld(t *testing.T) {
+	r := newRig(t, true)
+	r.connect(t, "user-1", "Work@corp.example")
+	r.connect(t, "user-1", "me@home.example")
+	r.connect(t, "user-2", "other@home.example")
+
+	var got struct {
+		Needed   bool             `json:"needed"`
+		Message  string           `json:"message"`
+		Schema   map[string]any   `json:"requestedSchema"`
+		Accounts []map[string]any `json:"accounts"`
+	}
+	w := r.do(http.MethodGet, "/v1/capabilities/setup", asHolder("user-1"), "")
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || !got.Needed || got.Message == "" || got.Schema == nil {
+		t.Fatalf("the question comes with the list: %d %s", w.Code, w.Body)
+	}
+	if len(got.Accounts) != 2 || got.Accounts[0]["account"] != "me@home.example" || got.Accounts[1]["account"] != "work@corp.example" {
+		t.Fatalf("this holder's accounts, sorted, and nobody else's: %v", got.Accounts)
+	}
+	w = r.do(http.MethodPost, "/v1/capabilities", asHolder("user-1"), mintBody([]string{"read"}, got.Accounts[1]["setup"].(map[string]any)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("what the list gave is refused: %d %s", w.Code, w.Body)
+	}
+	if g := r.svc.Grants().ForApp(context.Background(), "user-1", "app:"+testApp); len(g) != 1 || g[0].Account != "work@corp.example" {
+		t.Fatalf("the grant covers the account chosen: %+v", g)
+	}
+	if w := r.do(http.MethodGet, "/v1/capabilities/setup", asHolder("new"), ""); !strings.Contains(w.Body.String(), `"accounts":[]`) {
+		t.Fatalf("none held is an empty list: %s", w.Body)
+	}
+}
+
+// An app relaying the question learns nothing about the holder: the answer is
+// the same for one with an account, one without, and an address it guessed.
+func TestAnAppCannotTellWhatIsConnected(t *testing.T) {
+	r := newRig(t, true)
+	r.connect(t, "user-1", "me@home.example")
+	app := map[string]string{caller.PeerAppHeader: testApp}
+	ask := func(q string) string {
+		w := r.do(http.MethodGet, "/v1/capabilities/setup?subject="+q, app, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", q, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	want := ask("nobody")
+	if strings.Contains(want, "accounts") || !strings.Contains(want, `"needed":true`) {
+		t.Fatalf("an app is told of accounts: %s", want)
+	}
+	for _, q := range []string{"user-1", "user-1&account=me@home.example", "user-1&account=guess@home.example"} {
+		if got := ask(q); got != want {
+			t.Fatalf("%s is told apart: %s, not %s", q, got, want)
+		}
 	}
 }

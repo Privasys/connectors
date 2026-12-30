@@ -163,7 +163,11 @@ func mintBody(perms []string, setup map[string]any) string {
 
 func (r *rig) mint(t *testing.T, sub string, perms []string) string {
 	t.Helper()
-	w := r.do(http.MethodPost, "/v1/capabilities", asHolder(sub), mintBody(perms, nil))
+	held := r.creds.Accounts(context.Background(), sub)
+	if len(held) != 1 {
+		t.Fatalf("connect one account for %s first: %v", sub, held)
+	}
+	w := r.do(http.MethodPost, "/v1/capabilities", asHolder(sub), mintBody(perms, map[string]any{"user": held[0]}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("mint failed: %d %s", w.Code, w.Body)
 	}
@@ -427,8 +431,8 @@ func TestSetupSaysWhatTheHolderMustAnswer(t *testing.T) {
 	if w := r.do(http.MethodGet, "/v1/capabilities/setup?kind="+testKind, nil, ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated: %d", w.Code)
 	}
-	if w := r.do(http.MethodGet, "/v1/capabilities/setup", asHolder("linked"), ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"needed":false`) {
-		t.Fatalf("a connected holder needs nothing: %d %s", w.Code, w.Body)
+	if w := r.do(http.MethodGet, "/v1/capabilities/setup?account=U@Example.com", asHolder("linked"), ""); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"needed":false}` {
+		t.Fatalf("an account held here needs nothing more: %d %s", w.Code, w.Body)
 	}
 	w := r.do(http.MethodGet, "/v1/capabilities/setup", asHolder("new"), "")
 	out := w.Body.String()
