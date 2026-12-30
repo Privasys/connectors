@@ -23,6 +23,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +72,10 @@ type Config struct {
 	OwnDomains []string
 }
 
+// dialWait bounds a dial, the sign-in included: a server that accepts the
+// connection and then says nothing must not hold a call for good.
+const dialWait = 60 * time.Second
+
 // tokenWait bounds the mint of an access token at a dial. A reconnect
 // happens inside a read with no context of its own, so the bound is here.
 const tokenWait = 30 * time.Second
@@ -78,14 +83,14 @@ const tokenWait = 30 * time.Second
 // login enters the mailbox on a fresh connection, with whichever credential
 // the config carries. Every failure wraps ErrLogin: the server answered and
 // refused, so trying another server would not help.
-func (d *Driver) login(cl *imapclient.Client) error {
+func (d *Driver) login(ctx context.Context, cl *imapclient.Client) error {
 	if d.cfg.Token == nil {
 		if err := cl.Login(d.cfg.User, d.cfg.Password).Wait(); err != nil {
 			return fmt.Errorf("login as %s: %w: %w", d.cfg.User, ErrLogin, err)
 		}
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), tokenWait)
+	ctx, cancel := context.WithTimeout(ctx, tokenWait)
 	defer cancel()
 	token, err := d.cfg.Token(ctx)
 	if err != nil {
@@ -145,26 +150,43 @@ var (
 // Open connects and authenticates.
 func Open(cfg Config) (*Driver, error) {
 	d := &Driver{cfg: cfg}
-	if err := d.connect(); err != nil {
+	if err := d.connect(context.Background(), nil); err != nil {
 		return nil, err
 	}
 	return d, nil
 }
 
-func (d *Driver) connect() error {
-	host := d.cfg.Host
+// dialTLS is a variable so that a test can answer in the server's place.
+var dialTLS = func(ctx context.Context, address string) (net.Conn, error) {
+	host := address
 	if i := strings.LastIndex(host, ":"); i > 0 {
 		host = host[:i]
 	}
-	cl, err := imapclient.DialTLS(d.cfg.Host, &imapclient.Options{
-		TLSConfig: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
-	})
+	return (&tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"imap"}}}).DialContext(ctx, "tcp", address)
+}
+
+// connect dials and signs in, within ctx and dialWait.
+func (d *Driver) connect(ctx context.Context, opts *imapclient.Options) error {
+	ctx, cancel := context.WithTimeout(ctx, dialWait)
+	defer cancel()
+	conn, err := dialTLS(ctx, d.cfg.Host)
 	if err != nil {
 		return fmt.Errorf("dial %s: %w: %w", d.cfg.Host, ErrUnreachable, err)
 	}
-	if err := d.login(cl); err != nil {
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	cl := imapclient.New(conn, opts)
+	if err := d.login(ctx, cl); err != nil {
 		cl.Close()
+		if ctx.Err() != nil {
+			// It never answered, which says nothing about the credential.
+			return fmt.Errorf("sign in at %s: %w: %w", d.cfg.Host, ErrUnreachable, ctx.Err())
+		}
 		return err
+	}
+	if !stop() {
+		cl.Close()
+		return fmt.Errorf("sign in at %s: %w: %w", d.cfg.Host, ErrUnreachable, ctx.Err())
 	}
 	d.cl = cl
 	d.sel = ""
@@ -173,12 +195,12 @@ func (d *Driver) connect() error {
 
 // reconnect replaces a dead client. Long reads against a real mailbox do lose
 // the connection, and every layer above has to keep working across that.
-func (d *Driver) reconnect() error {
+func (d *Driver) reconnect(ctx context.Context) error {
 	if d.cl != nil {
 		_ = d.cl.Close()
 		d.cl = nil
 	}
-	if err := d.connect(); err != nil {
+	if err := d.connect(ctx, nil); err != nil {
 		return err
 	}
 	d.redials++
@@ -240,6 +262,9 @@ func (d *Driver) idleDone() {
 // only some of its folders over IMAP, so absence is normal and gets a
 // fallback rather than an error.
 func (d *Driver) resolveFolders() {
+	if d.cl == nil && d.reconnect(context.Background()) != nil {
+		return
+	}
 	d.folders.once.Do(func() {
 		d.folders.inbox = "INBOX"
 		d.folders.sent = "[Gmail]/Sent Mail"
@@ -263,14 +288,53 @@ func (d *Driver) resolveFolders() {
 	})
 }
 
-func (d *Driver) selectBox(name string, readOnly bool) (*imap.SelectData, error) {
-	sd, err := d.cl.Select(name, &imap.SelectOptions{ReadOnly: readOnly}).Wait()
+// lock takes the mailbox for one call, or gives up when ctx ends: whoever
+// has it may be waiting on a server that no longer answers.
+func (d *Driver) lock(ctx context.Context) error {
+	for !d.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// within runs one exchange with the server and ends it with ctx, by closing
+// the connection under it. The next call dials again.
+func (d *Driver) within(ctx context.Context, run func(cl *imapclient.Client) error) error {
+	cl := d.cl
+	stop := context.AfterFunc(ctx, func() { _ = cl.Close() })
+	defer stop()
+	err := run(cl)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (d *Driver) selectBox(ctx context.Context, name string, readOnly bool) (sd *imap.SelectData, err error) {
+	sel := func(cl *imapclient.Client) (err error) {
+		sd, err = cl.Select(name, &imap.SelectOptions{ReadOnly: readOnly}).Wait()
+		return err
+	}
+	if d.cl == nil {
+		err = errors.New("not connected")
+	} else {
+		err = d.within(ctx, sel)
+	}
 	if err != nil {
-		if rerr := d.reconnect(); rerr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if rerr := d.reconnect(ctx); rerr != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, fmt.Errorf("select %s: %w (reconnect: %v)", name, err, rerr)
 		}
-		sd, err = d.cl.Select(name, &imap.SelectOptions{ReadOnly: readOnly}).Wait()
-		if err != nil {
+		if err = d.within(ctx, sel); err != nil {
 			return nil, fmt.Errorf("select %s: %w", name, err)
 		}
 	}
@@ -410,10 +474,10 @@ func (d *Driver) fetchMeta(lo, hi uint32) ([]*imapclient.FetchMessageBuffer, []u
 	if err == nil {
 		return msgs, nil
 	}
-	if rerr := d.reconnect(); rerr != nil {
+	if rerr := d.reconnect(context.Background()); rerr != nil {
 		return nil, seqRange(lo, hi)
 	}
-	if _, err := d.selectBox(d.sel, true); err != nil {
+	if _, err := d.selectBox(context.Background(), d.sel, true); err != nil {
 		return nil, seqRange(lo, hi)
 	}
 	var out []*imapclient.FetchMessageBuffer
@@ -544,7 +608,7 @@ func (d *Driver) List(ctx context.Context, o mail.ListOptions) (mail.Page, error
 	if folder == "" {
 		folder = d.folders.inbox
 	}
-	sd, err := d.selectBox(folder, true)
+	sd, err := d.selectBox(context.Background(), folder, true)
 	if err != nil {
 		return mail.Page{}, err
 	}
@@ -617,7 +681,7 @@ func (d *Driver) get(id string, maxBytes int) (mail.Message, error) {
 	// SELECT before reading by UID. Without this the fetch runs against
 	// whatever was selected last, and a UID that exists comes back "not
 	// found", which reads exactly like the message having been deleted.
-	sd, err := d.selectBox(mid.Folder, true)
+	sd, err := d.selectBox(context.Background(), mid.Folder, true)
 	if err != nil {
 		return mail.Message{}, err
 	}
@@ -652,22 +716,32 @@ func (d *Driver) get(id string, maxBytes int) (mail.Message, error) {
 // maxAttachment bounds what one attachment may be on the wire, encoded.
 const maxAttachment = 28 << 20
 
-// Attachment fetches one part the message lists as an attachment.
+// Attachment fetches one part the message lists as an attachment. It ends
+// with ctx, whatever the server does: what it holds is shared by everyone.
 func (d *Driver) Attachment(ctx context.Context, id, part string) (mail.AttachmentData, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	mid, err := decodeID(id)
 	if err != nil {
 		return mail.AttachmentData{}, err
 	}
-	sd, err := d.selectBox(mid.Folder, true)
+	if err := d.lock(ctx); err != nil {
+		return mail.AttachmentData{}, err
+	}
+	defer d.mu.Unlock()
+	sd, err := d.selectBox(ctx, mid.Folder, true)
 	if err != nil {
 		return mail.AttachmentData{}, err
 	}
 	if sd.UIDValidity != mid.UIDValidity {
 		return mail.AttachmentData{}, fmt.Errorf("%w: the mailbox was recreated since this id was issued", mail.ErrNotFound)
 	}
-	msgs, err := d.cl.Fetch(imap.UIDSetNum(mid.UID), metaOptions()).Collect()
+	var msgs, got []*imapclient.FetchMessageBuffer
+	err = d.within(ctx, func(cl *imapclient.Client) (err error) {
+		msgs, err = cl.Fetch(imap.UIDSetNum(mid.UID), metaOptions()).Collect()
+		return err
+	})
+	if ctx.Err() != nil {
+		return mail.AttachmentData{}, ctx.Err()
+	}
 	if err != nil {
 		return mail.AttachmentData{}, fmt.Errorf("%w: %v", mail.ErrUnreadable, err)
 	}
@@ -681,16 +755,18 @@ func (d *Driver) Attachment(ctx context.Context, id, part string) (mail.Attachme
 	if out.Size > maxAttachment {
 		return out, mail.ErrTooLarge
 	}
-	// A server that sends slowly, or stops, ends with the caller's time: the
-	// connection is closed under the fetch, and the next call dials again.
-	cl := d.cl
-	defer context.AfterFunc(ctx, func() { _ = cl.Close() })()
-	got, err := d.cl.Fetch(imap.UIDSetNum(mid.UID), &imap.FetchOptions{
-		UID: true,
-		BodySection: []*imap.FetchItemBodySection{{
-			Part: path, Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: maxAttachment + 1},
-		}},
-	}).Collect()
+	err = d.within(ctx, func(cl *imapclient.Client) (err error) {
+		got, err = cl.Fetch(imap.UIDSetNum(mid.UID), &imap.FetchOptions{
+			UID: true,
+			BodySection: []*imap.FetchItemBodySection{{
+				Part: path, Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: maxAttachment + 1},
+			}},
+		}).Collect()
+		return err
+	})
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
 	if err != nil {
 		return out, fmt.Errorf("%w: %v", mail.ErrUnreadable, err)
 	}
@@ -737,7 +813,7 @@ func (d *Driver) Thread(ctx context.Context, id string, maxBytes int) ([]mail.Me
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	mid, _ := decodeID(id)
-	sd, err := d.selectBox(mid.Folder, true)
+	sd, err := d.selectBox(context.Background(), mid.Folder, true)
 	if err != nil {
 		return []mail.Message{root}, nil
 	}
@@ -777,7 +853,7 @@ func (d *Driver) Search(ctx context.Context, query string, o mail.ListOptions) (
 	if folder == "" {
 		folder = d.folders.inbox
 	}
-	sd, err := d.selectBox(folder, true)
+	sd, err := d.selectBox(context.Background(), folder, true)
 	if err != nil {
 		return mail.Page{}, err
 	}
@@ -819,7 +895,7 @@ func (d *Driver) Sent(ctx context.Context, limit int, since time.Time) ([]mail.M
 	defer d.mu.Unlock()
 	d.resolveFolders()
 
-	sd, err := d.selectBox(d.folders.sent, true)
+	sd, err := d.selectBox(context.Background(), d.folders.sent, true)
 	if err != nil {
 		return nil, err
 	}
@@ -871,7 +947,7 @@ func (d *Driver) SetLabels(ctx context.Context, id string, add, remove []string)
 	if err != nil {
 		return err
 	}
-	if _, err := d.selectBox(mid.Folder, false); err != nil {
+	if _, err := d.selectBox(context.Background(), mid.Folder, false); err != nil {
 		return err
 	}
 	// A label is a mailbox, and COPY applies it. Gmail renders an IMAP
@@ -907,7 +983,7 @@ func (d *Driver) MarkRead(ctx context.Context, id string, read bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := d.selectBox(mid.Folder, false); err != nil {
+	if _, err := d.selectBox(context.Background(), mid.Folder, false); err != nil {
 		return err
 	}
 	op := imap.StoreFlagsAdd
@@ -973,7 +1049,7 @@ func (d *Driver) DeleteDraft(ctx context.Context, id string) error {
 		// Only ever a draft. This method must not become a way to delete mail.
 		return fmt.Errorf("refusing to delete a message outside the Drafts folder")
 	}
-	if _, err := d.selectBox(mid.Folder, false); err != nil {
+	if _, err := d.selectBox(context.Background(), mid.Folder, false); err != nil {
 		return err
 	}
 	cmd := d.cl.Store(imap.UIDSetNum(mid.UID), &imap.StoreFlags{
@@ -1093,10 +1169,10 @@ func (d *Driver) fetchMetaUIDs(uids []imap.UID) ([]*imapclient.FetchMessageBuffe
 	if err == nil {
 		return msgs, nil
 	}
-	if rerr := d.reconnect(); rerr != nil {
+	if rerr := d.reconnect(context.Background()); rerr != nil {
 		return nil, uids
 	}
-	if _, err := d.selectBox(d.sel, true); err != nil {
+	if _, err := d.selectBox(context.Background(), d.sel, true); err != nil {
 		return nil, uids
 	}
 	var out []*imapclient.FetchMessageBuffer
@@ -1127,7 +1203,7 @@ func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) 
 	defer d.mu.Unlock()
 	d.resolveFolders()
 
-	sd, err := d.selectBox(d.folders.inbox, true)
+	sd, err := d.selectBox(context.Background(), d.folders.inbox, true)
 	if err != nil {
 		return nil, since, err
 	}
@@ -1155,7 +1231,7 @@ func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) 
 	if err := d.connectWithHandler(arrived); err != nil {
 		return nil, since, err
 	}
-	if _, err := d.selectBox(d.folders.inbox, true); err != nil {
+	if _, err := d.selectBox(context.Background(), d.folders.inbox, true); err != nil {
 		return nil, since, err
 	}
 	idle, err := d.cl.Idle()
@@ -1180,7 +1256,7 @@ func (d *Driver) Changes(ctx context.Context, since string, wait time.Duration) 
 	if !woke {
 		return nil, uidCursor(sd.UIDValidity, from), nil
 	}
-	sd2, err := d.selectBox(d.folders.inbox, true)
+	sd2, err := d.selectBox(context.Background(), d.folders.inbox, true)
 	if err != nil {
 		return nil, since, err
 	}
@@ -1218,12 +1294,7 @@ func (d *Driver) arrivalsFrom(from imap.UID, sd *imap.SelectData) ([]mail.Change
 }
 
 func (d *Driver) connectWithHandler(arrived chan<- uint32) error {
-	host := d.cfg.Host
-	if i := strings.LastIndex(host, ":"); i > 0 {
-		host = host[:i]
-	}
-	cl, err := imapclient.DialTLS(d.cfg.Host, &imapclient.Options{
-		TLSConfig: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+	return d.connect(context.Background(), &imapclient.Options{
 		UnilateralDataHandler: &imapclient.UnilateralDataHandler{
 			Mailbox: func(data *imapclient.UnilateralDataMailbox) {
 				if data != nil && data.NumMessages != nil {
@@ -1235,14 +1306,4 @@ func (d *Driver) connectWithHandler(arrived chan<- uint32) error {
 			},
 		},
 	})
-	if err != nil {
-		return fmt.Errorf("dial %s: %w: %w", d.cfg.Host, ErrUnreachable, err)
-	}
-	if err := d.login(cl); err != nil {
-		cl.Close()
-		return err
-	}
-	d.cl = cl
-	d.sel = ""
-	return nil
 }

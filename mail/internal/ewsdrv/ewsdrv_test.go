@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -187,5 +188,39 @@ func TestEveryChangeIsRefused(t *testing.T) {
 	}
 	if len(b.requests) != 0 {
 		t.Fatal("a refused change reached the server")
+	}
+}
+
+// Reading an attachment holds what everyone shares, so it ends with its
+// deadline whichever answer the server never gives.
+func TestAttachmentEndsWithItsDeadline(t *testing.T) {
+	b := &mailbox{content: "hello", msgs: []msg{{"new", "x", "bob@corp.example", "x", "2026-12-30T10:00:05Z", attached}}}
+	var silentAt atomic.Value
+	silentAt.Store("")
+	over := make(chan struct{})
+	d, err := Open(ewstest.New(t, func(op, request string) string {
+		if op == silentAt.Load() {
+			<-over
+			return ""
+		}
+		return b.answer(op, request)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { close(over); _ = d.Close() })
+	for _, op := range []string{"GetItem", "GetAttachment"} {
+		silentAt.Store(op)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		start := time.Now()
+		_, err := d.Attachment(ctx, encodeID("new"), "att")
+		cancel()
+		if took := time.Since(start); err == nil || took > 2*time.Second {
+			t.Errorf("silent at %s: %v after %v", op, err, took)
+		}
+	}
+	silentAt.Store("")
+	if a, err := d.Attachment(context.Background(), encodeID("new"), "att"); err != nil || string(a.Data) != "hello" {
+		t.Fatalf("afterwards: %+v %v", a, err)
 	}
 }

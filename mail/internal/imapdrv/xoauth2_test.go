@@ -58,11 +58,11 @@ func TestLoginAsksTheTokenSourceAtEachDial(t *testing.T) {
 		calls++
 		return "", errors.New("the token endpoint is down")
 	}}}
-	err := d.login(nil) // never reaches the client: the token fails first
+	err := d.login(context.Background(), nil) // never reaches the client: the token fails first
 	if err == nil || errors.Is(err, ErrLogin) || !strings.Contains(err.Error(), "token endpoint is down") {
 		t.Fatalf("a token source failure is its own error, not ErrLogin: %v", err)
 	}
-	_ = d.login(nil)
+	_ = d.login(context.Background(), nil)
 	if calls != 2 {
 		t.Fatalf("the token source is asked at every dial, got %d calls", calls)
 	}

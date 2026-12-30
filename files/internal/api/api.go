@@ -443,6 +443,9 @@ func (s *Server) getFile(ctx context.Context, sub string, drv cloud.Driver, body
 	}
 	defer slot.Leave()
 	c, err := drv.Fetch(slot.Context(), req.ID, cloud.MaxDownload)
+	if slot.Context().Err() != nil {
+		return nil, connector.Errorf(http.StatusGatewayTimeout, "the provider took too long to send this file; try again later")
+	}
 	out := map[string]any{"file": c.Item}
 	switch {
 	case err == nil:

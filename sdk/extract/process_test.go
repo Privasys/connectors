@@ -208,6 +208,24 @@ func TestOnePersonCannotTakeEveryReader(t *testing.T) {
 	idle(t)
 }
 
+// A fetch that never ends is ended by the slot, and its reader is free again.
+func TestASlotEndsWhatIsDoneUnderIt(t *testing.T) {
+	prev := maxHold
+	maxHold = 100 * time.Millisecond
+	defer func() { maxHold = prev }()
+	s, err := Enter(context.Background(), "ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Context().Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the slot has no end")
+	}
+	s.Leave()
+	idle(t)
+}
+
 // The largest ordinary documents still fit in the reader's bounds.
 func TestALargeOrdinaryWorkbookIsRead(t *testing.T) {
 	if raceDetector {

@@ -57,6 +57,9 @@ func TestAReaderHasNothingOfTheService(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, limits)
 		}
 	}
+	if b, err := os.ReadFile(proc + "/oom_score_adj"); err != nil || strings.TrimSpace(string(b)) != "1000" {
+		t.Errorf("oom_score_adj %q, %v", b, err)
+	}
 	if env, err := os.ReadFile(proc + "/environ"); err != nil || len(env) != 0 {
 		t.Errorf("environment %q, %v", env, err)
 	}

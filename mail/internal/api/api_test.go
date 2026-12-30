@@ -81,7 +81,11 @@ func (f *fakeDriver) Changes(context.Context, string, time.Duration) ([]mail.Cha
 	return nil, "1", nil
 }
 func (f *fakeDriver) Close() error { f.closed = true; return nil }
-func (f *fakeDriver) Attachment(_ context.Context, _, part string) (mail.AttachmentData, error) {
+func (f *fakeDriver) Attachment(ctx context.Context, _, part string) (mail.AttachmentData, error) {
+	if part == "silent" {
+		<-ctx.Done()
+		return mail.AttachmentData{}, ctx.Err()
+	}
 	a, ok := f.attachments[part]
 	if !ok {
 		return mail.AttachmentData{}, mail.ErrNotFound

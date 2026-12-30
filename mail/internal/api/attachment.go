@@ -55,6 +55,9 @@ func (s *Server) getAttachment(ctx context.Context, sub string, drv mail.Driver,
 	defer slot.Leave()
 
 	a, err := drv.Attachment(slot.Context(), req.ID, req.Part)
+	if slot.Context().Err() != nil {
+		return nil, connector.Errorf(http.StatusGatewayTimeout, "the mail server took too long to send this attachment; try again later")
+	}
 	if err != nil {
 		return nil, err
 	}

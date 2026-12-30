@@ -9,8 +9,10 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Privasys/connectors/mail/internal/mail"
 	"github.com/Privasys/connectors/mail/internal/store"
@@ -158,5 +160,44 @@ func TestAttachmentIsReadAsTextNeverBytes(t *testing.T) {
 	}
 	if _, code := get("none"); code != http.StatusNotFound {
 		t.Fatalf("%d", code)
+	}
+}
+
+// A mail server that goes silent keeps its own person waiting, until the
+// call's time is up, and nobody else.
+func TestASilentServerHoldsUpNobodyElse(t *testing.T) {
+	drv := &fakeDriver{}
+	acct := store.Account{Provider: "imap", User: "u@example.com", Secret: "pw"}
+	s := New(fakeStore{subs: map[string]store.Account{"user-1": acct, "user-2": acct}}, grant.NewMemory(), false)
+	for _, sub := range []string{"user-1", "user-2"} {
+		s.conns[poolKey(sub, acct.User)] = &conn{drv: drv, used: time.Now()}
+	}
+	drv.attachments = map[string]mail.AttachmentData{"txt": {Attachment: mail.Attachment{Name: "a.html", Size: 9}, Data: []byte("<p>hi</p>")}}
+	get := func(ctx context.Context, sub, part string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/tools/get_attachment", strings.NewReader(`{"id":"m1","part":"`+part+`"}`))
+		r.Header.Set(SubjectHeader, sub)
+		w := httptest.NewRecorder()
+		s.Routes().ServeHTTP(w, r)
+		return w
+	}
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	held := make(chan int, 1)
+	go func() { held <- get(ctx, "user-1", "silent").Code }()
+	time.Sleep(100 * time.Millisecond)
+	if w := get(context.Background(), "user-2", "txt"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hi") {
+		t.Fatalf("another person, meanwhile: %d %s", w.Code, w.Body)
+	}
+	select {
+	case code := <-held:
+		t.Fatalf("the silent one had ended: %d", code)
+	default:
+	}
+	end()
+	if code := <-held; code != http.StatusGatewayTimeout {
+		t.Fatalf("the silent one: %d", code)
+	}
+	if w := get(context.Background(), "user-1", "txt"); w.Code != http.StatusOK {
+		t.Fatalf("the same person, afterwards: %d %s", w.Code, w.Body)
 	}
 }

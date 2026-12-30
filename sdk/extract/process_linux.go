@@ -4,6 +4,7 @@
 package extract
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -11,6 +12,9 @@ import (
 // limit lowers this process's own bounds, for good, before it has read a
 // byte of the file.
 func limit() error {
+	// Should the machine itself run short, this process goes before the
+	// service does. Nothing depends on it.
+	_ = os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0)
 	for _, l := range []struct {
 		what       int
 		soft, hard uint64
