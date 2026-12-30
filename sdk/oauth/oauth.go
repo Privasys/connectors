@@ -429,7 +429,7 @@ func exchangeReason(err error) string {
 
 // providerCodes is what the log may repeat of a provider's refusal: its error
 // code, and Microsoft's number when there is one. Each must match a strict
-// pattern, so no text a provider or a browser chose is written.
+// pattern, so nothing longer than a short code is written.
 func providerCodes(code, description string) string {
 	if !errorCode.MatchString(code) {
 		code = "an unrecognised error"
